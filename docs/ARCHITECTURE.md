@@ -63,28 +63,27 @@ di indovinarne uno.
 
 ## Comunicazione con la macchina (`server/src/machine/`)
 
-Il protocollo è quello degli script testati sulla macchina (`NPGB/mainstart.py`, `NPGB/main.py`).
+Il protocollo è quello dello script testato sulla macchina `NPGB/mainstart.py` (la giocata, in futuro,
+partirà dal touchscreen con l'inserimento del codice).
 
-- **Adimac** (porta e parametri in "Configurazione", di norma 9600 8N2): erogazione `00 21 <selezione BCD>`
-  (pista 38 → `00 21 38`); conferma attesa `aa 30 aa`. Nello script originale la lettura della
-  conferma era commentata, quindi è configurabile: *attendi e annota* (default), *obbligatoria*, *non attendere*.
-- **Arduino** (pulsante e LED, 9600): riceve `B` = pulsante premuto; invio `L` = avvia effetto LED;
-  riceve `E` = effetto terminato. Se `E` non arriva entro il timeout si eroga comunque.
+- **Adimac** (porta e parametri in "Configurazione", di norma `/dev/ttyUSB0` 9600 8N2): erogazione
+  `00 21 <selezione BCD>` (pista 38 → `00 21 38`); conferma attesa `aa 30 aa`. Nello script la lettura
+  della conferma è commentata, quindi è configurabile: *attendi e annota* (default), *obbligatoria*,
+  *non attendere*.
 - `protocol.js`: codifica/decodifica dei comandi. `transports.js`: porta seriale reale (`serialport`)
-  e simulatori. `controller.js`: connessione con riconnessione automatica ogni 5 s, coda (un'erogazione
-  alla volta), scelta della pista, registro del traffico in memoria inviato al browser in tempo reale.
-- Flusso di una vincita: `POST /api/play` → vincita → in coda: LED `L`…`E` → `00 21 <pista>` → conferma
-  → consegna della giocata `delivered` (o `failed` con nota). Con modalità *Disattivata* la consegna
-  resta da confermare a mano.
+  e macchina simulata. `controller.js`: connessione con riconnessione automatica ogni 5 s, coda
+  (un'erogazione alla volta), scelta della pista, registro del traffico in memoria inviato al browser
+  in tempo reale.
+- Flusso di una vincita: `POST /api/play` → vincita → in coda: `00 21 <pista>` → conferma → consegna
+  della giocata `delivered` (o `failed` con nota). Con modalità *Disattivata* la consegna resta da
+  confermare a mano.
 - Scelta della pista: tra le attive, quella con più pezzi stimati (capienza − erogazioni dall'ultimo
   carico/refill), a parità la usata meno di recente: le piste si svuotano in modo uniforme.
 - Con Node 26 su Raspberry, `serialport` non completa la lettura finché un altro evento non risveglia
   il ciclo di Node: il trasporto tiene un timer da 20 ms mentre la porta è aperta (test con `socat`).
-- Il pulsante dell'Arduino per ora viene solo mostrato e registrato: come avviare la giocata
-  (codice a 6 cifre, touchscreen) è ancora da definire.
 
 ## Da completare
 
 - Verifica sul campo della conferma `aa 30 aa` e dei tempi di erogazione.
-- Modalità di ingaggio della giocata e touchscreen.
+- Touchscreen con inserimento del codice di gioco (sviluppo dedicato).
 - Associazione premi ↔ piste e scorte per singola pista.

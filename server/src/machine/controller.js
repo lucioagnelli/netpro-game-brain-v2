@@ -2,8 +2,8 @@ import { EventEmitter } from 'node:events';
 import { logEvent } from '../db.js';
 import { AppError } from '../errors.js';
 import { setDelivery } from '../services/plays.js';
-import { encodeVend, hex, ascii, ADIMAC_ACK, ARDUINO } from './protocol.js';
-import { serialTransport, simulatedAdimac, simulatedArduino } from './transports.js';
+import { encodeVend, hex, ADIMAC_ACK } from './protocol.js';
+import { serialTransport, simulatedAdimac } from './transports.js';
 
 const RETRY_MS = 5000;
 const LOG_SIZE = 400;
@@ -33,47 +33,44 @@ export function pickSlot(db, contestId) {
 }
 
 /**
- * Gestisce le due seriali (Adimac e Arduino) e l'erogazione dei premi.
- * Le operazioni sulla macchina passano da una coda: un'erogazione alla volta.
+ * Gestisce la seriale della Adimac e l'erogazione dei premi.
+ * Le erogazioni passano da una coda: un comando alla volta.
  */
 export class MachineController extends EventEmitter {
   constructor({ db, now, factories = {} }) {
     super();
     this.db = db;
     this.now = now;
-    this.factories = { serial: serialTransport, simAdimac: simulatedAdimac, simArduino: simulatedArduino, ...factories };
-    this.adimac = null;
-    this.arduino = null;
-    this.state = { adimac: { status: 'off', error: null }, arduino: { status: 'off', error: null } };
+    this.factories = { serial: serialTransport, simAdimac: simulatedAdimac, ...factories };
+    this.port = null;
+    this.state = { status: 'off', error: null };
     this.config = null;
     this.queue = Promise.resolve();
     this.busy = false;
     this.pending = 0;
     this.logBuf = [];
-    this.waiters = { ack: null, led: null };
-    this.rx = { adimac: Buffer.alloc(0), arduino: '' };
+    this.logSeq = 0;
+    this.ackWaiter = null;
+    this.rx = Buffer.alloc(0);
     this.retryTimer = null;
     this.stopped = true;
     this.lastVend = null;
   }
 
-  // ---------- Registro del traffico (in memoria, visibile in diagnostica) ----------
-  log(device, dir, text) {
-    const entry = { id: (this.logSeq = (this.logSeq ?? 0) + 1), at: this.now(), device, dir, text };
+  // ---------- Registro del traffico (in memoria, visibile nella pagina Macchina) ----------
+  log(dir, text) {
+    const entry = { id: ++this.logSeq, at: this.now(), dir, text };
     this.logBuf.push(entry);
     if (this.logBuf.length > LOG_SIZE) this.logBuf.shift();
     this.emit('log', entry);
   }
 
-  setState(device, status, error = null) {
-    const prev = this.state[device];
-    this.state[device] = { status, error };
-    if (prev.status !== status || prev.error !== error) {
-      this.emit('status');
-      if (status === 'error') {
-        logEvent(this.db, { type: 'machine.comm', level: 'warn', actor: 'machine', message: `${device === 'adimac' ? 'Adimac' : 'Arduino'}: ${error}` }, this.now());
-      }
-    }
+  setState(status, error = null) {
+    const prev = this.state;
+    this.state = { status, error };
+    if (prev.status === status && prev.error === error) return;
+    this.emit('status');
+    if (status === 'error') logEvent(this.db, { type: 'machine.comm', level: 'warn', actor: 'machine', message: `Macchina: ${error}` }, this.now());
   }
 
   status() {
@@ -81,8 +78,8 @@ export class MachineController extends EventEmitter {
     return {
       driver: c.driver ?? 'none',
       ack_mode: c.ack_mode,
-      adimac: { ...this.state.adimac, path: this.adimac?.path ?? null },
-      arduino: { ...this.state.arduino, path: this.arduino?.path ?? null, enabled: !!c.arduino_enabled },
+      ...this.state,
+      path: this.port?.path ?? null,
       busy: this.busy,
       queue: this.pending,
       last_vend: this.lastVend,
@@ -94,48 +91,33 @@ export class MachineController extends EventEmitter {
     this.stopped = false;
     this.config = this.db.prepare('SELECT * FROM machine WHERE id = 1').get();
     const c = this.config;
-    this.log('system', 'info', `Avvio comunicazione: driver ${c.driver}`);
-    if (c.driver === 'none') {
-      this.setState('adimac', 'off');
-      this.setState('arduino', 'off');
-      return;
-    }
-    if (c.driver === 'simulator') {
-      this.adimac = this.factories.simAdimac();
-      this.arduino = c.arduino_enabled ? this.factories.simArduino() : null;
-    } else {
-      this.adimac = await this.factories.serial({ path: c.serial_port, baudRate: c.baud_rate, dataBits: c.data_bits, parity: c.parity, stopBits: c.stop_bits });
-      this.arduino = c.arduino_enabled ? await this.factories.serial({ path: c.arduino_port, baudRate: c.arduino_baud, dataBits: 8, parity: 'none', stopBits: 1 }) : null;
-    }
-    this.wire('adimac', this.adimac);
-    if (this.arduino) this.wire('arduino', this.arduino);
-    else this.setState('arduino', 'off');
+    this.log('info', `Avvio comunicazione: ${{ none: 'disattivata', simulator: 'simulatore', serial: 'porta seriale' }[c.driver]}`);
+    if (c.driver === 'none') return this.setState('off');
+    this.port =
+      c.driver === 'simulator'
+        ? this.factories.simAdimac()
+        : await this.factories.serial({ path: c.serial_port, baudRate: c.baud_rate, dataBits: c.data_bits, parity: c.parity, stopBits: c.stop_bits });
+    this.port.on('data', (d) => this.onData(d));
+    this.port.on('error', (e) => this.setState('error', e.message));
+    this.port.on('close', () => {
+      if (this.stopped) return;
+      this.log('error', 'Porta chiusa');
+      this.setState('error', 'Porta chiusa');
+      this.scheduleRetry();
+    });
     await this.connect();
   }
 
-  wire(device, t) {
-    t.on('data', (d) => this.onData(device, d));
-    t.on('error', (e) => this.setState(device, 'error', e.message));
-    t.on('close', () => {
-      if (this.stopped) return;
-      this.log(device, 'info', 'Porta chiusa');
-      this.setState(device, 'error', 'Porta chiusa');
-      this.scheduleRetry();
-    });
-  }
-
   async connect() {
-    for (const [device, t] of [['adimac', this.adimac], ['arduino', this.arduino]]) {
-      if (!t || t.isOpen) continue;
-      try {
-        await t.open();
-        this.log(device, 'info', `Connesso a ${t.path}`);
-        this.setState(device, 'connected');
-      } catch (e) {
-        this.log(device, 'error', `Connessione a ${t.path} non riuscita: ${e.message}`);
-        this.setState(device, 'error', e.message);
-        this.scheduleRetry();
-      }
+    if (!this.port || this.port.isOpen) return;
+    try {
+      await this.port.open();
+      this.log('info', `Connesso a ${this.port.path}`);
+      this.setState('connected');
+    } catch (e) {
+      this.log('error', `Connessione a ${this.port.path} non riuscita: ${e.message}`);
+      this.setState('error', e.message);
+      this.scheduleRetry();
     }
   }
 
@@ -152,14 +134,12 @@ export class MachineController extends EventEmitter {
     this.stopped = true;
     clearTimeout(this.retryTimer);
     this.retryTimer = null;
-    for (const t of [this.adimac, this.arduino]) {
-      if (!t) continue;
-      t.removeAllListeners();
-      await t.close().catch(() => {});
+    if (this.port) {
+      this.port.removeAllListeners();
+      await this.port.close().catch(() => {});
+      this.port = null;
     }
-    this.adimac = null;
-    this.arduino = null;
-    for (const k of Object.keys(this.waiters)) this.waiters[k]?.reject(new Error('Comunicazione interrotta'));
+    this.ackWaiter?.reject(new Error('Comunicazione interrotta'));
   }
 
   async restart() {
@@ -169,45 +149,28 @@ export class MachineController extends EventEmitter {
   }
 
   // ---------- Ricezione ----------
-  onData(device, data) {
-    if (device === 'adimac') {
-      this.log('adimac', 'rx', hex(data));
-      this.rx.adimac = Buffer.concat([this.rx.adimac, data]).subarray(-32);
-      if (this.rx.adimac.includes(ADIMAC_ACK)) {
-        this.rx.adimac = Buffer.alloc(0);
-        this.waiters.ack?.resolve();
-      }
-      return;
-    }
-    this.log('arduino', 'rx', ascii(data));
-    // Messaggi di un carattere; a capo e spazi ignorati.
-    for (const ch of data.toString('latin1').replace(/\s/g, '')) {
-      if (ch === ARDUINO.LED_END) this.waiters.led?.resolve();
-      else if (ch === ARDUINO.BUTTON) {
-        this.log('arduino', 'info', 'Pulsante premuto');
-        this.emit('button');
-      }
+  onData(data) {
+    this.log('rx', hex(data));
+    // La conferma può arrivare spezzata in più pacchetti: si accumula fino a riconoscerla.
+    this.rx = Buffer.concat([this.rx, data]).subarray(-32);
+    if (this.rx.includes(ADIMAC_ACK)) {
+      this.rx = Buffer.alloc(0);
+      this.ackWaiter?.resolve();
     }
   }
 
-  wait(kind, ms) {
+  waitAck(ms) {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.waiters[kind] = null;
+        this.ackWaiter = null;
         reject(Object.assign(new Error('timeout'), { timeout: true }));
       }, ms);
-      this.waiters[kind] = {
-        resolve: () => {
-          clearTimeout(timer);
-          this.waiters[kind] = null;
-          resolve();
-        },
-        reject: (e) => {
-          clearTimeout(timer);
-          this.waiters[kind] = null;
-          reject(e);
-        },
+      const settle = (fn) => (v) => {
+        clearTimeout(timer);
+        this.ackWaiter = null;
+        fn(v);
       };
+      this.ackWaiter = { resolve: settle(resolve), reject: settle(reject) };
     });
   }
 
@@ -230,51 +193,33 @@ export class MachineController extends EventEmitter {
     return p;
   }
 
-  // ---------- Operazioni ----------
-  ensure(device) {
-    const t = device === 'adimac' ? this.adimac : this.arduino;
+  // ---------- Erogazione ----------
+  ensurePort() {
     if (!this.config || this.config.driver === 'none') throw new AppError('Comunicazione con la macchina disattivata', { status: 409, code: 'MACHINE_OFF' });
-    if (!t || !t.isOpen) throw new AppError(`${device === 'adimac' ? 'Adimac' : 'Arduino'} non connesso`, { status: 409, code: 'MACHINE_OFFLINE' });
-    return t;
-  }
-
-  /** Effetto LED: invia 'L' e attende 'E'. Restituisce false se l'Arduino non risponde in tempo. */
-  async runLed() {
-    const t = this.ensure('arduino');
-    const done = this.wait('led', this.config.led_timeout_ms);
-    this.log('arduino', 'tx', ARDUINO.LED_START);
-    await t.write(Buffer.from(ARDUINO.LED_START));
-    try {
-      await done;
-      this.log('arduino', 'info', 'Effetto LED terminato');
-      return true;
-    } catch (e) {
-      if (!e.timeout) throw e;
-      this.log('arduino', 'error', `Nessuna fine effetto LED (E) entro ${this.config.led_timeout_ms} ms: proseguo con l'erogazione`);
-      return false;
-    }
+    if (!this.port || !this.port.isOpen) throw new AppError('Macchina non connessa', { status: 409, code: 'MACHINE_OFFLINE' });
+    return this.port;
   }
 
   /** Invia il comando di erogazione e, secondo ack_mode, attende la conferma. */
   async runVend(code) {
-    const t = this.ensure('adimac');
+    const port = this.ensurePort();
     const frame = encodeVend(code);
     const mode = this.config.ack_mode;
     const started = Date.now();
-    this.rx.adimac = Buffer.alloc(0);
-    const ack = mode === 'none' ? null : this.wait('ack', this.config.ack_timeout_ms);
-    this.log('adimac', 'tx', `${hex(frame)}   (erogazione pista ${code})`);
-    await t.write(frame);
+    this.rx = Buffer.alloc(0);
+    const ack = mode === 'none' ? null : this.waitAck(this.config.ack_timeout_ms);
+    this.log('tx', `${hex(frame)}   (erogazione pista ${code})`);
+    await port.write(frame);
     let acked = null;
     if (ack) {
       try {
         await ack;
         acked = true;
-        this.log('adimac', 'info', `Conferma aa 30 aa ricevuta in ${Date.now() - started} ms`);
+        this.log('info', `Conferma aa 30 aa ricevuta in ${Date.now() - started} ms`);
       } catch (e) {
         if (!e.timeout) throw e;
         acked = false;
-        this.log('adimac', 'error', `Nessuna conferma entro ${this.config.ack_timeout_ms} ms`);
+        this.log('error', `Nessuna conferma entro ${this.config.ack_timeout_ms} ms`);
       }
     }
     const ok = mode !== 'required' || acked === true;
@@ -282,7 +227,7 @@ export class MachineController extends EventEmitter {
     return this.lastVend;
   }
 
-  /** Erogazione di prova di una pista (dalla diagnostica), senza giocata. */
+  /** Erogazione di prova di una pista (dalla pagina Macchina), senza giocata. */
   testVend(code, actor) {
     return this.enqueue(async () => {
       const r = await this.runVend(code);
@@ -291,19 +236,9 @@ export class MachineController extends EventEmitter {
     });
   }
 
-  testLed() {
-    return this.enqueue(() => this.runLed());
-  }
-
-  /** Simula la pressione del pulsante (solo simulatore). */
-  pressButton() {
-    if (this.config?.driver !== 'simulator' || !this.arduino?.press) throw new AppError('Disponibile solo con il simulatore e l\'Arduino attivo');
-    this.arduino.press();
-  }
-
   /**
-   * Eroga il premio di una giocata vincente: sceglie la pista, effetto LED (se previsto),
-   * comando alla Adimac, poi aggiorna la consegna della giocata.
+   * Eroga il premio di una giocata vincente: sceglie la pista, invia il comando alla Adimac,
+   * poi aggiorna la consegna della giocata.
    */
   deliverWin(playId) {
     return this.enqueue(async () => {
@@ -318,13 +253,12 @@ export class MachineController extends EventEmitter {
       const slot = pickSlot(this.db, play.contest_id);
       if (!slot) return done('failed', null, 'Nessuna pista attiva con capienza: consegnare il premio a mano');
       try {
-        if (this.arduino && this.config.led_fx) await this.runLed();
         const r = await this.runVend(slot.code);
         this.db.prepare('UPDATE machine_slots SET last_vend_at = ? WHERE id = ?').run(this.now(), slot.id);
         if (!r.ok) return done('failed', slot.code, 'Conferma di erogazione non ricevuta dalla macchina');
         return done('delivered', slot.code, r.acked === false ? 'Comando inviato, conferma della macchina non ricevuta' : null);
       } catch (e) {
-        this.log('adimac', 'error', `Erogazione giocata #${play.id} non riuscita: ${e.message}`);
+        this.log('error', `Erogazione giocata #${play.id} non riuscita: ${e.message}`);
         return done('failed', slot.code, `Erogazione non riuscita: ${e.message}`);
       }
     });

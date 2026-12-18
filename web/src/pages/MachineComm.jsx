@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Badge, Button, Group, NumberInput, Paper, ScrollArea, SegmentedControl, Select, SimpleGrid, Stack, Switch, Text, Autocomplete, Alert, Code } from '@mantine/core';
-import { IconPlugConnected, IconRefresh, IconBulb, IconPackageExport, IconHandFinger, IconDeviceFloppy, IconInfoCircle, IconTrash } from '@tabler/icons-react';
+import { Badge, Button, Group, NumberInput, Paper, ScrollArea, SegmentedControl, Select, SimpleGrid, Stack, Text, Alert, Code } from '@mantine/core';
+import { IconRefresh, IconPackageExport, IconDeviceFloppy, IconInfoCircle, IconTrash } from '@tabler/icons-react';
 import { notifications } from '@mantine/notifications';
 import { useApi, useAction } from '../api.js';
 import { useMachineEvents } from '../live.js';
@@ -33,7 +33,6 @@ export default function MachineComm({ machine }) {
   const { data, refetch } = useApi(['machine-status'], '/machine/status');
   const [status, setStatus] = useState(null);
   const [log, setLog] = useState([]);
-  const [pressed, setPressed] = useState(null);
 
   useEffect(() => {
     if (!data) return;
@@ -44,7 +43,6 @@ export default function MachineComm({ machine }) {
   const onEvent = useCallback((type, msg) => {
     if (type === 'machine-status') setStatus(msg.status);
     if (type === 'machine-log') setLog((l) => (l.some((x) => x.id === msg.entry.id) ? l : [...l.slice(-299), msg.entry]));
-    if (type === 'machine-button') setPressed(Date.now());
   }, []);
   useMachineEvents(onEvent);
 
@@ -52,7 +50,7 @@ export default function MachineComm({ machine }) {
     <Section title="Comunicazione con la macchina">
       <Stack>
         <CommForm key={machine.updated_at ?? 'new'} machine={machine} onSaved={refetch} />
-        {status && <StatusPanel status={status} machine={machine} pressed={pressed} onReconnect={refetch} />}
+        {status && <StatusPanel status={status} machine={machine} onReconnect={refetch} />}
         <TrafficLog log={log} onClear={() => setLog([])} />
       </Stack>
     </Section>
@@ -62,12 +60,11 @@ export default function MachineComm({ machine }) {
 function CommForm({ machine, onSaved }) {
   const [v, setV] = useState(machine);
   const set = (k) => (x) => {
-    const val = x?.currentTarget ? (x.currentTarget.type === 'checkbox' ? x.currentTarget.checked : x.currentTarget.value) : x;
+    const val = x?.currentTarget ? x.currentTarget.value : x;
     setV((s) => ({ ...s, [k]: val }));
   };
   const { data: ports } = useApi(['machine-ports'], '/machine/ports');
   const save = useAction({ method: 'PUT', path: '/machine/comm', invalidate: [['machine']], success: 'Impostazioni di comunicazione salvate', onSuccess: onSaved });
-  const portOptions = (ports ?? []).map((p) => p.path);
 
   return (
     <Paper withBorder p="md">
@@ -82,12 +79,12 @@ function CommForm({ machine, onSaved }) {
             data={[
               { value: 'none', label: 'Disattivata' },
               { value: 'simulator', label: 'Simulatore' },
-              { value: 'serial', label: 'Porte seriali' },
+              { value: 'serial', label: 'Porta seriale' },
             ]}
           />
           <Text size="xs" c="dimmed" mt={4}>
             {v.driver === 'none' && 'Nessun comando alla macchina: le vincite restano "da consegnare" e si confermano a mano.'}
-            {v.driver === 'simulator' && 'Macchina e Arduino simulati: le vincite vengono "erogate" senza hardware. Per provare il flusso completo.'}
+            {v.driver === 'simulator' && 'Macchina simulata: le vincite vengono "erogate" senza hardware, con conferma aa 30 aa dopo circa 1 secondo. Per provare il flusso completo.'}
             {v.driver === 'serial' && `Comandi reali alla Adimac su ${machine.serial_port} (${machine.baud_rate} baud, ${machine.data_bits}${machine.parity[0].toUpperCase()}${machine.stop_bits}). Porta e parametri si impostano in "Configurazione".`}
           </Text>
         </div>
@@ -107,15 +104,6 @@ function CommForm({ machine, onSaved }) {
           <NumberInput label="Attesa conferma (ms)" value={v.ack_timeout_ms} onChange={set('ack_timeout_ms')} min={200} max={60000} step={500} disabled={v.ack_mode === 'none'} />
         </SimpleGrid>
 
-        <Switch label="Arduino collegato (pulsante ed effetti LED)" checked={!!v.arduino_enabled} onChange={set('arduino_enabled')} />
-        {v.arduino_enabled && (
-          <SimpleGrid cols={{ base: 1, sm: 4 }}>
-            <Autocomplete label="Porta Arduino" value={v.arduino_port} onChange={set('arduino_port')} data={portOptions} placeholder="/dev/ttyACM0" />
-            <Select label="Baud rate" value={String(v.arduino_baud)} onChange={(x) => setV((s) => ({ ...s, arduino_baud: Number(x) }))} data={['1200', '2400', '4800', '9600', '19200', '38400', '57600', '115200']} allowDeselect={false} />
-            <Switch label="Effetto LED prima di erogare" checked={!!v.led_fx} onChange={set('led_fx')} mt={28} />
-            <NumberInput label="Attesa fine effetto (ms)" value={v.led_timeout_ms} onChange={set('led_timeout_ms')} min={500} max={120000} step={500} disabled={!v.led_fx} />
-          </SimpleGrid>
-        )}
         {ports && ports.length > 0 && (
           <Text size="xs" c="dimmed">
             Porte rilevate: {ports.map((p) => `${p.path}${p.manufacturer ? ` (${p.manufacturer})` : ''}`).join(', ')}
@@ -136,7 +124,7 @@ function CommForm({ machine, onSaved }) {
   );
 }
 
-function StatusPanel({ status, machine, pressed, onReconnect }) {
+function StatusPanel({ status, machine, onReconnect }) {
   const slots = machine.slots.filter((s) => s.enabled).map((s) => s.code);
   const [code, setCode] = useState(slots[0] ?? null);
   const reconnect = useAction({ path: '/machine/reconnect', onSuccess: onReconnect, success: 'Riconnessione eseguita' });
@@ -148,53 +136,23 @@ function StatusPanel({ status, machine, pressed, onReconnect }) {
         message: `Pista ${r.code}: ${r.acked === true ? `conferma ricevuta in ${r.ms} ms` : r.acked === false ? 'comando inviato, nessuna conferma' : 'comando inviato'}`,
       }),
   });
-  const led = useAction({ path: '/machine/test/led', onSuccess: (r) => notifications.show({ color: r.ended ? 'teal' : 'yellow', message: r.ended ? 'Effetto LED terminato (E ricevuto)' : 'Nessuna risposta E dall\'Arduino' }) });
-  const press = useAction({ path: '/machine/sim/button' });
   const off = status.driver === 'none';
-  const [flash, setFlash] = useState(false);
-  const flashTimer = useRef(null);
-  useEffect(() => {
-    if (!pressed) return undefined;
-    setFlash(true);
-    clearTimeout(flashTimer.current);
-    flashTimer.current = setTimeout(() => setFlash(false), 1500);
-    return () => clearTimeout(flashTimer.current);
-  }, [pressed]);
 
   return (
     <Paper withBorder p="md">
       <Stack gap="sm">
-        <SimpleGrid cols={{ base: 1, sm: 3 }}>
+        <SimpleGrid cols={{ base: 1, sm: 2 }}>
           <div>
             <Text size="xs" c="dimmed">
-              Adimac
+              Stato macchina
             </Text>
             <Group gap="xs">
-              <StatusBadge s={off ? null : status.adimac} />
-              <Text size="sm">{status.adimac.path ?? '—'}</Text>
+              <StatusBadge s={off ? null : status} />
+              <Text size="sm">{status.path ?? '—'}</Text>
             </Group>
-            {status.adimac.error && (
+            {status.error && (
               <Text size="xs" c="red">
-                {status.adimac.error}
-              </Text>
-            )}
-          </div>
-          <div>
-            <Text size="xs" c="dimmed">
-              Arduino
-            </Text>
-            <Group gap="xs">
-              <StatusBadge s={off || !status.arduino.enabled ? null : status.arduino} />
-              <Text size="sm">{status.arduino.enabled ? (status.arduino.path ?? '—') : 'non collegato'}</Text>
-              {flash && (
-                <Badge color="orange" leftSection={<IconHandFinger size={12} />}>
-                  Pulsante premuto
-                </Badge>
-              )}
-            </Group>
-            {status.arduino.error && (
-              <Text size="xs" c="red">
-                {status.arduino.error}
+                {status.error}
               </Text>
             )}
           </div>
@@ -204,7 +162,7 @@ function StatusPanel({ status, machine, pressed, onReconnect }) {
             </Text>
             <Text size="sm">
               {status.last_vend
-                ? `${status.last_vend.at.slice(11)} · pista ${status.last_vend.code} · ${status.last_vend.acked === true ? 'confermata' : status.last_vend.acked === false ? 'senza conferma' : 'inviata'}`
+                ? `${status.last_vend.at.slice(11)} · pista ${status.last_vend.code} · ${status.last_vend.acked === true ? `confermata in ${status.last_vend.ms} ms` : status.last_vend.acked === false ? 'senza conferma' : 'inviata'}`
                 : '—'}
               {status.busy && (
                 <Badge ml="xs" color="blue" variant="light">
@@ -234,16 +192,6 @@ function StatusPanel({ status, machine, pressed, onReconnect }) {
             >
               Erogazione di prova
             </Button>
-            {status.arduino.enabled && (
-              <Button variant="light" leftSection={<IconBulb size={16} />} loading={led.isPending} onClick={() => led.mutate()}>
-                Prova effetto LED
-              </Button>
-            )}
-            {status.driver === 'simulator' && status.arduino.enabled && (
-              <Button variant="subtle" leftSection={<IconHandFinger size={16} />} onClick={() => press.mutate()}>
-                Simula pulsante
-              </Button>
-            )}
           </Group>
         )}
         {status.driver === 'serial' && (
@@ -285,9 +233,6 @@ function TrafficLog({ log, onClear }) {
             <Group key={l.id} gap="xs" wrap="nowrap" style={{ fontSize: 12 }}>
               <Text span size="xs" c="dimmed" w={64}>
                 {l.at.slice(11)}
-              </Text>
-              <Text span size="xs" w={58} c="dimmed">
-                {l.device === 'system' ? 'sistema' : l.device}
               </Text>
               <Text span size="xs" w={12} c={DIR[l.dir]?.color} fw={700}>
                 {DIR[l.dir]?.label}

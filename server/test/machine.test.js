@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { openDb } from '../src/db.js';
 import { toBcd, encodeVend, decodeVend, hex } from '../src/machine/protocol.js';
-import { simulatedAdimac, simulatedArduino } from '../src/machine/transports.js';
+import { simulatedAdimac } from '../src/machine/transports.js';
 import { MachineController, pickSlot } from '../src/machine/controller.js';
 import { updateComm, getMachine, updateMachine } from '../src/services/machine.js';
 import { createContest } from '../src/services/contests.js';
@@ -16,7 +16,7 @@ import { play } from '../src/services/plays.js';
 
 const T0 = '2027-01-01 08:00:00';
 const LATE = '2027-01-10 19:59:00'; // tutti i momenti vincenti sono scaduti
-const COMM = { driver: 'simulator', ack_mode: 'log', ack_timeout_ms: 300, arduino_enabled: true, arduino_port: '/dev/ttyACM0', arduino_baud: 9600, led_fx: true, led_timeout_ms: 1000 };
+const COMM = { driver: 'simulator', ack_mode: 'log', ack_timeout_ms: 300 };
 
 test('protocollo Adimac: selezione in BCD', () => {
   assert.equal(toBcd('38'), 0x38);
@@ -30,7 +30,7 @@ test('protocollo Adimac: selezione in BCD', () => {
 });
 
 /** Concorso con piano, codici e N vincite già pronte; macchina con il driver indicato. */
-async function setup({ wins = 1, comm = {}, adimac = {}, arduino = {} } = {}) {
+async function setup({ wins = 1, comm = {}, adimac = {} } = {}) {
   const db = openDb(':memory:');
   getMachine(db);
   updateComm(db, { ...COMM, ...comm }, 'test', T0);
@@ -44,17 +44,15 @@ async function setup({ wins = 1, comm = {}, adimac = {}, arduino = {} } = {}) {
     now: () => LATE,
     factories: {
       simAdimac: () => (sims.adimac = simulatedAdimac({ vendMs: 20, ...adimac })),
-      simArduino: () => (sims.arduino = simulatedArduino({ fxMs: 20, ...arduino })),
     },
   });
   await ctl.start();
   return { db, c, codes, ctl, sims };
 }
 
-test('vincita: effetto LED, comando di erogazione, conferma e consegna registrata', async () => {
+test('vincita: comando di erogazione, conferma e consegna registrata', async () => {
   const { db, codes, ctl, sims } = await setup();
-  assert.equal(ctl.status().adimac.status, 'connected');
-  assert.equal(ctl.status().arduino.status, 'connected');
+  assert.equal(ctl.status().status, 'connected');
   const r = play(db, { code: codes[0] }, LATE);
   assert.equal(r.result, 'win');
   const d = await ctl.deliverWin(r.playId);
@@ -64,9 +62,9 @@ test('vincita: effetto LED, comando di erogazione, conferma e consegna registrat
   const p = db.prepare('SELECT * FROM plays WHERE id = ?').get(r.playId);
   assert.equal(p.delivery, 'delivered');
   assert.equal(p.slot_code, '11');
-  // Sequenza sul filo: L -> E -> 00 21 11 -> aa 30 aa
-  const wire = ctl.logBuf.filter((l) => l.dir === 'tx' || l.dir === 'rx').map((l) => `${l.device}:${l.dir}:${l.text.split('   ')[0]}`);
-  assert.deepEqual(wire, ['arduino:tx:L', 'arduino:rx:E\\r\\n', 'adimac:tx:00 21 11', 'adimac:rx:aa 30 aa']);
+  // Sequenza sul filo: 00 21 11 -> aa 30 aa
+  const wire = ctl.logBuf.filter((l) => l.dir === 'tx' || l.dir === 'rx').map((l) => `${l.dir}:${l.text.split('   ')[0]}`);
+  assert.deepEqual(wire, ['tx:00 21 11', 'rx:aa 30 aa']);
   await ctl.stop();
 });
 
@@ -86,17 +84,19 @@ test('conferma mancante: annotata in modalità "log", erogazione fallita in moda
   await b.ctl.stop();
 });
 
-test('Arduino che non risponde: si eroga comunque dopo il timeout del LED', async () => {
-  const { db, codes, ctl } = await setup({ arduino: { fxMs: 60_000 }, comm: { led_timeout_ms: 500 } });
-  const r = play(db, { code: codes[0] }, LATE);
-  const d = await ctl.deliverWin(r.playId);
-  assert.equal(d.status, 'delivered');
-  assert.ok(ctl.logBuf.some((l) => l.text.includes('Nessuna fine effetto LED')));
+test('conferma che arriva spezzata in più pacchetti', async () => {
+  const { ctl, sims } = await setup({ adimac: { ack: false }, comm: { ack_mode: 'required', ack_timeout_ms: 1000 } });
+  const p = ctl.testVend('25', 'test');
+  setTimeout(() => sims.adimac.emit('data', Buffer.from([0xaa])), 30);
+  setTimeout(() => sims.adimac.emit('data', Buffer.from([0x30, 0xaa])), 60);
+  const r = await p;
+  assert.equal(r.acked, true);
+  assert.deepEqual(sims.adimac.vends, ['25']);
   await ctl.stop();
 });
 
 test('più vincite contemporanee: erogate una alla volta, su piste diverse e bilanciate', async () => {
-  const { db, codes, ctl, sims } = await setup({ wins: 12, comm: { arduino_enabled: false } });
+  const { db, codes, ctl, sims } = await setup({ wins: 12 });
   const m = getMachine(db);
   // Piste del primo ripiano con capienza ridotta: vanno usate per ultime.
   db.prepare('UPDATE machine_slots SET capacity = 2 WHERE row_idx = 1').run();
@@ -160,10 +160,10 @@ test('porta seriale reale (coppia virtuale socat): byte trasmessi e conferma ric
     const db = openDb(':memory:');
     getMachine(db);
     updateMachine(db, { ...getMachine(db), serial_port: ours, baud_rate: 9600, data_bits: 8, parity: 'none', stop_bits: 2 }, 'test', T0);
-    updateComm(db, { ...COMM, driver: 'serial', arduino_enabled: false, ack_mode: 'required', ack_timeout_ms: 2000 }, 'test', T0);
+    updateComm(db, { ...COMM, driver: 'serial', ack_mode: 'required', ack_timeout_ms: 2000 }, 'test', T0);
     const ctl = new MachineController({ db, now: () => LATE });
     await ctl.start();
-    assert.equal(ctl.status().adimac.status, 'connected');
+    assert.equal(ctl.status().status, 'connected');
     const r = await ctl.testVend('38', 'test');
     assert.equal(r.ok, true);
     assert.equal(r.acked, true);

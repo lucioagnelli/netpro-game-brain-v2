@@ -32,14 +32,14 @@ Gira su un Raspberry Pi collegato a **una** macchina; i concorsi si susseguono s
   con grafico, statistiche, codici e previsione dei refill in un unico documento.
 - **Macchina**: matricola, modello, ripiani × piste, numerazione delle selezioni, capienza e tipo di
   molla per singola pista (le molle non hanno tutte lo stesso passo), parametri della porta seriale.
-- **Comunicazione con la macchina**: comandi di erogazione alla Adimac via seriale, Arduino per pulsante
-  ed effetti LED, simulatore per provare tutto senza hardware, erogazione di prova, traffico seriale in
-  tempo reale. Le vincite vengono erogate automaticamente dalla pista più carica.
+- **Comunicazione con la macchina**: comandi di erogazione alla Adimac via seriale, simulatore per
+  provare tutto senza hardware, erogazione di prova, traffico seriale in tempo reale. Le vincite
+  vengono erogate automaticamente dalla pista più carica.
 - **Tempo reale**: dashboard, giocate e statistiche si aggiornano da sole (Server-Sent Events).
 - **Accesso con utente e password** e registro di tutte le operazioni.
 
-Ancora da definire (servono le specifiche): modalità con cui il cliente avvia la giocata e inserisce
-il codice, assegnazione di premi diversi a piste diverse. Da verificare sulla macchina: la conferma
+Ancora da sviluppare: touchscreen con cui il cliente inserisce il codice e avvia la giocata,
+assegnazione di premi diversi a piste diverse. Da verificare sulla macchina: la conferma
 di erogazione `aa 30 aa`.
 
 ## Tecnologie

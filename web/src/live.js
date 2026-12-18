@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 /**
- * Eventi della comunicazione con la macchina (traffico seriale, stato porte, pulsante):
+ * Eventi della comunicazione con la macchina (traffico seriale, stato della porta):
  * non ricaricano dati, vengono passati ai componenti che li ascoltano.
  */
 export const machineBus = new EventTarget();
@@ -9,7 +9,7 @@ export const machineBus = new EventTarget();
 export function useMachineEvents(handler) {
   useEffect(() => {
     const fn = (e) => handler(e.type, e.detail);
-    const types = ['machine-log', 'machine-status', 'machine-button'];
+    const types = ['machine-log', 'machine-status'];
     for (const t of types) machineBus.addEventListener(t, fn);
     return () => types.forEach((t) => machineBus.removeEventListener(t, fn));
   }, [handler]);

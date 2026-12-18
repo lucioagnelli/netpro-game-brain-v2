@@ -18,8 +18,6 @@ export function getMachine(db) {
   const enabled = slots.filter((s) => s.enabled);
   return {
     ...machine,
-    arduino_enabled: !!machine.arduino_enabled,
-    led_fx: !!machine.led_fx,
     slots: slots.map((s) => ({ ...s, enabled: !!s.enabled })),
     summary: {
       slots: slots.length,
@@ -119,31 +117,23 @@ export function updateSlots(db, list, actor, now) {
   return getMachine(db);
 }
 
-/** Impostazioni di comunicazione: driver, conferma di erogazione, Arduino. */
+/** Impostazioni di comunicazione: modalità (disattivata / simulatore / porta seriale) e conferma di erogazione. */
 export function updateComm(db, input, actor, now) {
   const driver = ['none', 'simulator', 'serial'].includes(input.driver) ? input.driver : 'none';
   const c = {
     driver,
     ack_mode: ['none', 'log', 'required'].includes(input.ack_mode) ? input.ack_mode : 'log',
     ack_timeout_ms: toInt(input.ack_timeout_ms, { min: 200, max: 60000, field: 'Attesa conferma (ms)' }),
-    arduino_enabled: input.arduino_enabled ? 1 : 0,
-    arduino_port: str(input.arduino_port, 120) || '/dev/ttyACM0',
-    arduino_baud: toInt(input.arduino_baud, { field: 'Baud rate Arduino' }),
-    led_fx: input.led_fx ? 1 : 0,
-    led_timeout_ms: toInt(input.led_timeout_ms, { min: 500, max: 120000, field: 'Attesa effetto LED (ms)' }),
   };
-  if (!BAUD_RATES.includes(c.arduino_baud)) throw new AppError('Baud rate Arduino non supportato');
   if (driver !== 'none') {
     const bad = db.prepare("SELECT code FROM machine_slots WHERE enabled = 1 AND (length(code) > 2 OR code GLOB '*[^0-9]*')").all();
     if (bad.length) throw new AppError(`La Adimac accetta selezioni da 0 a 99: correggi le piste ${bad.slice(0, 5).map((s) => s.code).join(', ')}`);
   }
   tx(db, () => {
-    db.prepare(
-      `UPDATE machine SET driver=:driver, ack_mode=:ack_mode, ack_timeout_ms=:ack_timeout_ms, arduino_enabled=:arduino_enabled,
-        arduino_port=:arduino_port, arduino_baud=:arduino_baud, led_fx=:led_fx, led_timeout_ms=:led_timeout_ms, updated_at=:now WHERE id = 1`,
-    ).run({ ...c, now });
-    const label = { none: 'disattivata', simulator: 'simulatore', serial: 'porte seriali' }[driver];
-    logEvent(db, { type: 'machine.comm_settings', actor, level: driver === 'serial' ? 'warn' : 'info', message: `Comunicazione macchina: ${label}, conferma ${c.ack_mode}${c.arduino_enabled ? ', Arduino attivo' : ''}` }, now);
+    db.prepare('UPDATE machine SET driver=:driver, ack_mode=:ack_mode, ack_timeout_ms=:ack_timeout_ms, updated_at=:now WHERE id = 1').run({ ...c, now });
+    const label = { none: 'disattivata', simulator: 'simulatore', serial: 'porta seriale' }[driver];
+    const ack = { none: 'non attesa', log: 'attesa e annotata', required: 'obbligatoria' }[c.ack_mode];
+    logEvent(db, { type: 'machine.comm_settings', actor, level: driver === 'serial' ? 'warn' : 'info', message: `Comunicazione macchina: ${label}, conferma ${ack}` }, now);
   });
   return getMachine(db);
 }

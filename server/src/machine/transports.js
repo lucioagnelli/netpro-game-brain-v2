@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { ADIMAC_ACK, ARDUINO, decodeVend } from './protocol.js';
+import { ADIMAC_ACK, decodeVend } from './protocol.js';
 
 /**
  * Proprietà isOpen calcolata a ogni lettura. (Object.assign copierebbe solo il valore iniziale
@@ -14,7 +14,7 @@ function withProps(target, methods, props) {
 }
 
 /**
- * Un "trasporto" è un canale a byte verso un dispositivo:
+ * Un "trasporto" è un canale a byte verso la macchina:
  *   open(), write(buf), close(), isOpen, eventi 'data' (Buffer), 'close', 'error'.
  * Ci sono due implementazioni: porta seriale reale e simulatore.
  */
@@ -77,34 +77,6 @@ export function simulatedAdimac(options = {}) {
       if (sel == null) return; // comando sconosciuto: la macchina non risponde
       this.vends.push(sel);
       if (opts.ack) setTimeout(() => open && ee.emit('data', Buffer.from(ADIMAC_ACK)), opts.vendMs);
-    },
-    async close() {
-      open = false;
-      ee.emit('close');
-    },
-  }, isOpenProp(() => open));
-}
-
-/** Arduino simulato: a 'L' risponde 'E' dopo `fxMs`; press() simula il pulsante. */
-export function simulatedArduino(options = {}) {
-  const ee = new EventEmitter();
-  let open = false;
-  const opts = { fxMs: 1500, ...options };
-  return withProps(ee, {
-    kind: 'simulator',
-    path: 'simulatore Arduino',
-    options: opts,
-    async open() {
-      open = true;
-    },
-    async write(buf) {
-      if (!open) throw new Error('Porta chiusa');
-      if (buf.toString('latin1').includes(ARDUINO.LED_START)) {
-        setTimeout(() => open && ee.emit('data', Buffer.from(`${ARDUINO.LED_END}\r\n`)), opts.fxMs);
-      }
-    },
-    press() {
-      if (open) ee.emit('data', Buffer.from(`${ARDUINO.BUTTON}\r\n`));
     },
     async close() {
       open = false;

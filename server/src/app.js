@@ -54,12 +54,11 @@ export function createApp({ db, sessionSecret, playApiKey, webDist, now = nowLoc
   const actor = (req) => req.session?.user?.username ?? 'device';
   const changed = (type, contestId) => live.emit(type, { contestId: contestId == null ? null : Number(contestId) });
 
-  // Eventi della macchina verso il browser: traffico seriale, stato delle porte, consegne, pulsante.
+  // Eventi della macchina verso il browser: traffico seriale, stato della porta, consegne.
   if (ctl) {
     ctl.on('log', (entry) => live.emit('machine-log', { entry }));
     ctl.on('status', () => live.emit('machine-status', { status: ctl.status() }));
     ctl.on('delivery', (d) => changed('play', d.contestId));
-    ctl.on('button', () => live.emit('machine-button'));
   }
   const machineCtl = () => {
     if (!ctl) throw new AppError('Comunicazione con la macchina non disponibile', { status: 409, code: 'MACHINE_OFF' });
@@ -84,7 +83,7 @@ export function createApp({ db, sessionSecret, playApiKey, webDist, now = nowLoc
     if (!isDevice && !req.session?.user) throw new AppError('Non autorizzato', { status: 401, code: 'AUTH' });
     const r = plays.play(db, { code: req.body.code, source: isDevice ? String(req.body.source ?? 'device').slice(0, 20) : 'operatore' }, now());
     changed('play', r.contestId);
-    // Vincita: erogazione automatica in coda (LED, comando Adimac, conferma). L'esito arriva in tempo reale.
+    // Vincita: erogazione automatica in coda (comando Adimac, conferma). L'esito arriva in tempo reale.
     if (r.result === 'win' && ctl) ctl.deliverWin(r.playId).catch((e) => console.error('Erogazione', e));
     res.json(r);
   });
@@ -131,11 +130,7 @@ export function createApp({ db, sessionSecret, playApiKey, webDist, now = nowLoc
     if (!db.prepare('SELECT 1 FROM machine_slots WHERE code = ?').get(code)) throw new AppError(`Pista ${code} inesistente`);
     res.json(await machineCtl().testVend(code, actor(req)));
   });
-  api.post('/machine/test/led', async (req, res) => res.json({ ended: await machineCtl().testLed() }));
-  api.post('/machine/sim/button', (req, res) => {
-    machineCtl().pressButton();
-    res.json({ ok: true });
-  });
+
   api.put('/machine/slots', (req, res) => {
     const m = machine.updateSlots(db, req.body.slots, actor(req), now());
     changed('machine');
