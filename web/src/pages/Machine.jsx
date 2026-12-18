@@ -20,7 +20,8 @@ export default function Machine() {
         <StatCard label="Matricola" value={data.serial_number || '—'} hint={data.model || undefined} />
       </SimpleGrid>
       <SlotsEditor machine={data} />
-      <ConfigForm machine={data} />
+      {/* key: il form si reinizializza solo dopo un salvataggio, non a ogni aggiornamento dei dati. */}
+      <ConfigForm key={data.updated_at ?? 'new'} machine={data} />
     </Stack>
   );
 }
@@ -28,9 +29,12 @@ export default function Machine() {
 function ConfigForm({ machine }) {
   const [v, setV] = useState(machine);
   const [confirm, setConfirm] = useState(false);
-  useEffect(() => setV(machine), [machine]);
   const save = useAction({ method: 'PUT', path: '/machine', invalidate: [['machine']], success: 'Configurazione salvata' });
-  const set = (k) => (x) => setV((s) => ({ ...s, [k]: x?.currentTarget ? x.currentTarget.value : x }));
+  // Il valore va letto subito dall'evento: dentro l'updater di setState l'evento non è più valido.
+  const set = (k) => (x) => {
+    const value = x?.currentTarget ? x.currentTarget.value : x;
+    setV((s) => ({ ...s, [k]: value }));
+  };
   const layoutChanged = v.rows !== machine.rows || v.cols !== machine.cols || v.numbering !== machine.numbering;
   const submit = () => save.mutate({ body: v });
 

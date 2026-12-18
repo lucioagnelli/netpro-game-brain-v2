@@ -8,7 +8,11 @@ const EMPTY = { code: '', name: '', venue: '', city: '', address: '', start_date
 /** Dati anagrafici del concorso (creazione e modifica). */
 export default function ContestForm({ initial, onSubmit, loading, submitLabel = 'Salva', locked = false }) {
   const [v, setV] = useState({ ...EMPTY, ...initial });
-  const set = (k) => (val) => setV((s) => ({ ...s, [k]: val?.currentTarget ? val.currentTarget.value : val }));
+  // Il valore va letto subito dall'evento: dentro l'updater di setState l'evento non è più valido.
+  const set = (k) => (val) => {
+    const value = val?.currentTarget ? val.currentTarget.value : val;
+    setV((s) => ({ ...s, [k]: value }));
+  };
   const range = [v.start_date, v.end_date];
 
   return (
