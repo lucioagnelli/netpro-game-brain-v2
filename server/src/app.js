@@ -1,0 +1,286 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import express from 'express';
+import cookieSession from 'cookie-session';
+import { AppError } from './errors.js';
+import { nowLocal, WEEKDAYS } from './time.js';
+import { createLiveHub } from './live.js';
+import { sendXlsx } from './excel.js';
+import { login, changePassword, requireUser, deviceKeyOk } from './auth.js';
+import * as machine from './services/machine.js';
+import * as contests from './services/contests.js';
+import * as plan from './services/plan.js';
+import * as codes from './services/codes.js';
+import * as plays from './services/plays.js';
+import * as stats from './services/stats.js';
+
+const STATUS_IT = { draft: 'Bozza', scheduled: 'Programmato', running: 'In corso', ended: 'Concluso' };
+const RESULT_IT = { win: 'Vinto', lose: 'Non vinto', rejected: 'Rifiutato' };
+const DELIVERY_IT = { pending: 'In attesa', delivered: 'Consegnato', failed: 'Non riuscito' };
+const MOMENT_IT = { won: 'Vinto', due: 'In attesa di giocata', expired: 'Scaduto', future: 'Futuro' };
+
+/**
+ * Crea l'applicazione Express.
+ * options: { db, sessionSecret, playApiKey, webDist, now } — `now` è iniettabile per i test.
+ */
+export function createApp({ db, sessionSecret, playApiKey, webDist, now = nowLocal, secureCookies = false }) {
+  const app = express();
+  const live = createLiveHub();
+  app.locals.live = live;
+  app.disable('x-powered-by');
+  app.set('trust proxy', 'loopback');
+  app.use(express.json({ limit: '2mb' }));
+  app.use(
+    cookieSession({
+      name: 'npgb',
+      keys: [sessionSecret],
+      maxAge: 12 * 3600 * 1000,
+      httpOnly: true,
+      sameSite: 'strict',
+      secure: secureCookies,
+    }),
+  );
+  app.use((req, res, next) => {
+    // Rinnova la scadenza della sessione a ogni richiesta (finestra scorrevole).
+    if (req.session?.user) req.session.touch = Math.floor(Date.now() / 60_000);
+    next();
+  });
+
+  const api = express.Router();
+  const actor = (req) => req.session?.user?.username ?? 'device';
+  const changed = (type, contestId) => live.emit(type, { contestId: contestId == null ? null : Number(contestId) });
+
+  // ---------- Autenticazione ----------
+  api.post('/auth/login', async (req, res) => {
+    const user = await login(db, req.body.username, req.body.password, req.ip, now());
+    req.session.user = user;
+    res.json({ user });
+  });
+  api.post('/auth/logout', (req, res) => {
+    req.session = null;
+    res.json({ ok: true });
+  });
+  api.get('/auth/me', (req, res) => res.json({ user: req.session?.user ?? null }));
+
+  // ---------- API di gioco (dispositivo con chiave, oppure operatore autenticato) ----------
+  api.post('/play', (req, res) => {
+    const isDevice = deviceKeyOk(req, playApiKey);
+    if (!isDevice && !req.session?.user) throw new AppError('Non autorizzato', { status: 401, code: 'AUTH' });
+    const r = plays.play(db, { code: req.body.code, source: isDevice ? String(req.body.source ?? 'device').slice(0, 20) : 'operatore' }, now());
+    changed('play', r.contestId);
+    res.json(r);
+  });
+  api.post('/plays/:id/delivery', (req, res, next) => {
+    if (!deviceKeyOk(req, playApiKey)) return next();
+    const p = plays.setDelivery(db, req.params.id, req.body, 'device', now());
+    changed('play', p.contest_id);
+    res.json(p);
+  });
+
+  // Da qui in poi serve il login.
+  api.use(requireUser);
+
+  api.get('/live', live.handler);
+  api.post('/auth/password', async (req, res) => {
+    await changePassword(db, req.session.user.id, req.body.current, req.body.next);
+    res.json({ ok: true });
+  });
+
+  api.get('/dashboard', (req, res) => res.json(stats.dashboard(db, now())));
+
+  // ---------- Macchina ----------
+  api.get('/machine', (req, res) => res.json(machine.getMachine(db)));
+  api.put('/machine', (req, res) => {
+    const m = machine.updateMachine(db, req.body, actor(req), now());
+    changed('machine');
+    res.json(m);
+  });
+  api.put('/machine/slots', (req, res) => {
+    const m = machine.updateSlots(db, req.body.slots, actor(req), now());
+    changed('machine');
+    res.json(m);
+  });
+
+  // ---------- Concorsi ----------
+  api.get('/contests', (req, res) => res.json(contests.listContests(db, now())));
+  api.post('/contests', (req, res) => {
+    const c = contests.createContest(db, req.body, actor(req), now());
+    changed('contest', c.id);
+    res.status(201).json(c);
+  });
+  api.get('/contests/:id', (req, res) => res.json(contests.getContest(db, req.params.id, now())));
+  api.put('/contests/:id', (req, res) => {
+    const c = contests.updateContest(db, req.params.id, req.body, actor(req), now());
+    changed('contest', c.id);
+    res.json(c);
+  });
+  api.delete('/contests/:id', (req, res) => {
+    contests.deleteContest(db, req.params.id, actor(req), now());
+    changed('contest', req.params.id);
+    res.json({ ok: true });
+  });
+  api.get('/contests/:id/schedule', (req, res) => res.json(contests.getSchedule(db, contests.getContest(db, req.params.id, now()).id)));
+  api.put('/contests/:id/schedule', (req, res) => {
+    const s = contests.saveSchedule(db, req.params.id, req.body, actor(req), now());
+    changed('contest', req.params.id);
+    res.json(s);
+  });
+  api.get('/contests/:id/events', (req, res) => res.json(contests.listEvents(db, contests.getContest(db, req.params.id, now()).id)));
+
+  // ---------- Piano vincite ----------
+  api.get('/contests/:id/plan', (req, res) => res.json(plan.getPlan(db, req.params.id, now())));
+  api.put('/contests/:id/plan', (req, res) => {
+    const p = plan.savePlanSettings(db, req.params.id, req.body, actor(req), now());
+    changed('plan', req.params.id);
+    res.json(p);
+  });
+  api.post('/contests/:id/plan/generate', (req, res) => {
+    const p = plan.generatePlan(db, req.params.id, actor(req), now());
+    changed('plan', req.params.id);
+    res.json(p);
+  });
+  api.post('/contests/:id/plan/reset', (req, res) => {
+    const p = plan.resetPlan(db, req.params.id, actor(req), now());
+    changed('plan', req.params.id);
+    res.json(p);
+  });
+  api.get('/contests/:id/moments', (req, res) => res.json(plan.listMoments(db, req.params.id, req.query, now())));
+  api.get('/contests/:id/check', (req, res) => res.json(plays.checkNow(db, req.params.id, now())));
+  api.get('/contests/:id/plan.xlsx', async (req, res) => {
+    const c = contests.getContest(db, req.params.id, now());
+    const t = now();
+    const rows = plan.exportMoments(db, c.id).map((m) => ({
+      ...m,
+      date: m.win_at.slice(0, 10),
+      time: m.win_at.slice(11),
+      weekday: WEEKDAYS[new Date(`${m.win_at.slice(0, 10)}T00:00:00Z`).getUTCDay() || 7],
+      status: m.play_id ? MOMENT_IT.won : m.win_at <= t ? MOMENT_IT.due : MOMENT_IT.future,
+      delivery: DELIVERY_IT[m.delivery] ?? '',
+    }));
+    await sendXlsx(res, `piano-vincite-${c.code}.xlsx`, [
+      {
+        name: 'Piano vincite',
+        columns: [
+          { header: 'N.', key: 'id', width: 8 },
+          { header: 'Data', key: 'date', width: 12 },
+          { header: 'Giorno', key: 'weekday', width: 12 },
+          { header: 'Ora vincente', key: 'time', width: 14 },
+          { header: 'Stato', key: 'status', width: 20 },
+          { header: 'Assegnato il', key: 'assigned_at', width: 20 },
+          { header: 'Giocata', key: 'play_id', width: 10 },
+          { header: 'Codice', key: 'code', width: 10, text: true },
+          { header: 'Consegna', key: 'delivery', width: 14 },
+        ],
+        rows,
+      },
+    ]);
+  });
+
+  // ---------- Codici ----------
+  api.get('/contests/:id/codes', (req, res) => {
+    const c = contests.getContest(db, req.params.id, now());
+    res.json({ summary: codes.codesSummary(db, c.id), batches: codes.listBatches(db, c.id), maxBatch: codes.MAX_BATCH });
+  });
+  api.post('/contests/:id/codes', (req, res) => {
+    const b = codes.generateBatch(db, req.params.id, req.body, actor(req), now());
+    changed('codes', req.params.id);
+    res.status(201).json(b);
+  });
+  api.get('/contests/:id/codes/lookup', (req, res) => res.json(codes.lookupCode(db, req.params.id, req.query.code)));
+  api.post('/contests/:id/codes/batches/:batchId/void', (req, res) => {
+    const r = codes.voidBatch(db, req.params.id, req.params.batchId, actor(req), now());
+    changed('codes', req.params.id);
+    res.json(r);
+  });
+  api.delete('/contests/:id/codes/batches/:batchId', (req, res) => {
+    codes.deleteBatch(db, req.params.id, req.params.batchId, actor(req), now());
+    changed('codes', req.params.id);
+    res.json({ ok: true });
+  });
+  api.get('/contests/:id/codes.xlsx', async (req, res) => {
+    const batchId = req.query.batch ? Number(req.query.batch) : null;
+    const { contest, rows } = codes.exportCodes(db, req.params.id, batchId, actor(req), now());
+    changed('codes', contest.id);
+    const STATUS = { available: 'Disponibile', used: 'Usato', void: 'Annullato' };
+    await sendXlsx(res, `codici-${contest.code}${batchId ? `-lotto${batchId}` : ''}.xlsx`, [
+      {
+        name: 'Codici',
+        columns: [
+          { header: 'Codice', key: 'code', width: 12, text: true },
+          { header: 'Lotto', key: 'batch', width: 24 },
+          { header: 'Stato', key: 'status', width: 14 },
+          { header: 'Usato il', key: 'used_at', width: 20 },
+        ],
+        rows: rows.map((r) => ({ ...r, status: STATUS[r.status] })),
+      },
+    ]);
+  });
+
+  // ---------- Giocate e statistiche ----------
+  api.get('/contests/:id/plays', (req, res) => res.json(plays.listPlays(db, contests.getContest(db, req.params.id, now()).id, req.query)));
+  api.post('/plays/:id/delivery', (req, res) => {
+    const p = plays.setDelivery(db, req.params.id, req.body, actor(req), now());
+    changed('play', p.contest_id);
+    res.json(p);
+  });
+  api.get('/contests/:id/plays.xlsx', async (req, res) => {
+    const c = contests.getContest(db, req.params.id, now());
+    const rows = plays.exportPlays(db, c.id).map((p) => ({
+      ...p,
+      result: RESULT_IT[p.result],
+      reason: p.reason ? plays.REASONS[p.reason] ?? p.reason : '',
+      delivery: DELIVERY_IT[p.delivery] ?? '',
+    }));
+    await sendXlsx(res, `giocate-${c.code}.xlsx`, [
+      {
+        name: 'Giocate',
+        columns: [
+          { header: 'N.', key: 'id', width: 8 },
+          { header: 'Data e ora', key: 'played_at', width: 20 },
+          { header: 'Codice', key: 'code', width: 10, text: true },
+          { header: 'Esito', key: 'result', width: 12 },
+          { header: 'Motivo rifiuto', key: 'reason', width: 34 },
+          { header: 'Momento vincente', key: 'win_at', width: 20 },
+          { header: 'Consegna', key: 'delivery', width: 14 },
+          { header: 'Consegnato il', key: 'delivered_at', width: 20 },
+          { header: 'Pista', key: 'slot_code', width: 8, text: true },
+          { header: 'Origine', key: 'source', width: 12 },
+          { header: 'Note', key: 'note', width: 30 },
+        ],
+        rows,
+      },
+    ]);
+  });
+  api.get('/contests/:id/stats', (req, res) => res.json(stats.contestStats(db, req.params.id, now())));
+
+  api.use((req, res) => res.status(404).json({ error: 'Risorsa non trovata', code: 'NOT_FOUND' }));
+  app.use('/api', api);
+
+  // ---------- Frontend React (build di produzione) ----------
+  if (webDist && fs.existsSync(path.join(webDist, 'index.html'))) {
+    app.use(express.static(webDist, { index: false, maxAge: '1y', immutable: true, setHeaders: noCacheHtml }));
+    app.get('/{*splat}', (req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
+      res.sendFile(path.join(webDist, 'index.html'));
+    });
+  } else {
+    app.get('/', (req, res) => res.type('text').send('Frontend non compilato: eseguire "npm run build" oppure usare "npm run dev".'));
+  }
+
+  // eslint-disable-next-line no-unused-vars
+  app.use((err, req, res, next) => {
+    if (err instanceof AppError) return res.status(err.status).json({ error: err.message, code: err.code, details: err.details });
+    if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'JSON non valido', code: 'INVALID' });
+    console.error(err);
+    if (res.headersSent) return res.end();
+    res.status(500).json({ error: 'Errore interno del server', code: 'INTERNAL' });
+  });
+
+  return app;
+}
+
+function noCacheHtml(res, file) {
+  if (file.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
+}
+
+export { STATUS_IT };

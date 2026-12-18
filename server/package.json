@@ -1,0 +1,17 @@
+{
+  "name": "@npgb/server",
+  "private": true,
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch-path=src src/index.js",
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cookie-session": "^2.1.1",
+    "exceljs": "^4.4.0",
+    "express": "^5.3.0"
+  }
+}

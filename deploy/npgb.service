@@ -1,0 +1,16 @@
+# Copiare in /etc/systemd/system/npgb.service, poi:
+#   sudo systemctl daemon-reload && sudo systemctl enable --now npgb
+[Unit]
+Description=NetworkPro Game Brain
+After=network.target
+
+[Service]
+User=netpro
+WorkingDirectory=/home/netpro/netpro-game-brain-v2
+ExecStart=/home/netpro/.local/bin/node server/src/index.js
+Restart=always
+RestartSec=3
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=multi-user.target

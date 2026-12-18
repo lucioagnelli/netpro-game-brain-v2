@@ -1,0 +1,73 @@
+# NetworkPro Game Brain v2
+
+Gestionale per concorsi a premi "instant win" con vending machine nei centri commerciali.
+Gira su un Raspberry Pi collegato a **una** macchina; i concorsi si susseguono senza sovrapporsi.
+
+## Funzionalità
+
+- **Concorsi**: nome, codice univoco, centro commerciale, città e posizione, date di inizio e fine,
+  numero premi complessivo. Il sistema impedisce concorsi con date sovrapposte.
+- **Orari**: orario settimanale del centro commerciale ed eccezioni di calendario (festività,
+  chiusure, aperture serali o ridotte).
+- **Piano vincite con ora, minuto e secondo vincente**:
+  - ripartizione dei premi tra i giorni proporzionale alle ore di apertura, uguale per ogni giorno
+    o manuale (es. più premi nel weekend);
+  - distribuzione nella giornata *regolare* (un momento a caso in ogni fascia uguale della
+    giornata) o *casuale pura*; generatore crittografico (`crypto.randomInt`);
+  - i momenti non giocati restano in palio per le giocate successive oppure scadono a fine giornata;
+  - vince la prima giocata effettuata dopo il momento vincente; export Excel del piano.
+- **Codici di gioco**: lotti di codici numerici a 6 cifre, casuali, univoci e monouso, con export
+  Excel (colonna in formato testo: gli zeri iniziali restano). Esclusi i codici facili da indovinare
+  (111111, 123456, 121212…). Annullamento dei lotti diffusi per errore e verifica di un singolo codice.
+- **Registro giocate**: ogni tentativo con data, ora, codice, esito, motivo di rifiuto, momento
+  vinto e consegna del premio; filtri, export Excel e giocata manuale dell'operatore.
+- **Statistiche**: giocate e vincite per giorno, fascia oraria e giorno della settimana, codici usati,
+  giocate rifiutate per motivo, consegne da verificare.
+- **Macchina**: matricola, modello, ripiani × piste, numerazione delle selezioni, capienza e tipo di
+  molla per singola pista (le molle non hanno tutte lo stesso passo), parametri della porta seriale.
+- **Tempo reale**: dashboard, giocate e statistiche si aggiornano da sole (Server-Sent Events).
+- **Accesso con utente e password** e registro di tutte le operazioni.
+
+Ancora da definire (servono le specifiche): protocollo seriale della macchina, modalità con cui il
+cliente avvia la giocata e inserisce il codice, assegnazione dei premi alle piste.
+
+## Tecnologie
+
+- **Server**: Node.js (≥ 24), Express 5, SQLite integrato in Node (`node:sqlite`, nessun server di
+  database da installare), ExcelJS.
+- **Frontend**: React 19 a pagina singola, Vite, Mantine (componenti, date, grafici), TanStack Query.
+
+## Installazione sul Raspberry
+
+```bash
+git clone git@github.com:lucioagnelli/netpro-game-brain-v2.git
+cd netpro-game-brain-v2
+npm install
+npm run build              # compila il frontend in web/dist
+npm run user -- admin      # crea l'utente (chiede la password)
+npm start                  # http://<ip-del-raspberry>:8080
+```
+
+Al primo avvio viene creato `.env` con segreti casuali (porta, file del database, chiave API).
+Il database è il file `data/npgb.sqlite`: per il backup basta copiarlo (meglio a server fermo, o con
+`sqlite3 data/npgb.sqlite ".backup backup.sqlite"`).
+
+Per l'avvio automatico c'è il servizio systemd in `deploy/npgb.service`.
+
+## Sviluppo
+
+```bash
+npm run dev    # server con riavvio automatico su :8080 + Vite su :5173 (aprire :5173)
+npm test       # test del server (usano database in memoria, mai quello reale)
+```
+
+## API per touchscreen / servizio macchina
+
+Autenticazione con header `X-Api-Key: <PLAY_API_KEY di .env>`.
+
+- `POST /api/play` `{ "code": "123456" }` → `{ result: "win" | "lose" | "rejected", reason, playId, ... }`
+- `POST /api/plays/:id/delivery` `{ "status": "delivered" | "failed", "slot": "23" }`
+
+Sono la base della logica di gioco: verranno adattate quando sarà definita la modalità di ingaggio.
+
+Struttura e scelte tecniche: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

@@ -1,0 +1,73 @@
+import { Routes, Route, useParams, useNavigate, useLocation, Link, Navigate } from 'react-router';
+import { Title, Group, Text, Tabs, Stack, Anchor, Center, Loader } from '@mantine/core';
+import { IconInfoCircle, IconClock, IconCalendarStats, IconTicket, IconList, IconChartBar } from '@tabler/icons-react';
+import { useApi } from '../api.js';
+import { StatusBadge } from '../components/ui.jsx';
+import { fmtDate } from '../format.js';
+import Overview from './contest/Overview.jsx';
+import Hours from './contest/Hours.jsx';
+import Plan from './contest/Plan.jsx';
+import Codes from './contest/Codes.jsx';
+import Plays from './contest/Plays.jsx';
+import Stats from './contest/Stats.jsx';
+
+const TABS = [
+  { value: 'riepilogo', label: 'Riepilogo', icon: IconInfoCircle },
+  { value: 'orari', label: 'Orari', icon: IconClock },
+  { value: 'piano', label: 'Piano vincite', icon: IconCalendarStats },
+  { value: 'codici', label: 'Codici', icon: IconTicket },
+  { value: 'giocate', label: 'Giocate', icon: IconList },
+  { value: 'statistiche', label: 'Statistiche', icon: IconChartBar },
+];
+
+export default function ContestPage() {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { data: contest, error } = useApi(['contest', id], `/contests/${id}`, { placeholderData: undefined });
+  const tab = location.pathname.split('/')[3] || 'riepilogo';
+
+  if (error?.status === 404) return <Navigate to="/concorsi" replace />;
+  if (!contest) {
+    return (
+      <Center h={200}>
+        <Loader />
+      </Center>
+    );
+  }
+
+  return (
+    <Stack>
+      <div>
+        <Anchor component={Link} to="/concorsi" size="sm">
+          ← Concorsi
+        </Anchor>
+        <Group gap="sm" mt={4}>
+          <Title order={2}>{contest.name}</Title>
+          <StatusBadge status={contest.status} />
+        </Group>
+        <Text c="dimmed">
+          <span className="mono">{contest.code}</span> · {contest.venue}
+          {contest.city ? `, ${contest.city}` : ''} · {fmtDate(contest.start_date)} → {fmtDate(contest.end_date)}
+        </Text>
+      </div>
+      <Tabs value={tab} onChange={(v) => navigate(`/concorsi/${id}${v === 'riepilogo' ? '' : `/${v}`}`)} keepMounted={false}>
+        <Tabs.List>
+          {TABS.map((t) => (
+            <Tabs.Tab key={t.value} value={t.value} leftSection={<t.icon size={16} />}>
+              {t.label}
+            </Tabs.Tab>
+          ))}
+        </Tabs.List>
+      </Tabs>
+      <Routes>
+        <Route index element={<Overview contest={contest} />} />
+        <Route path="orari" element={<Hours contest={contest} />} />
+        <Route path="piano" element={<Plan contest={contest} />} />
+        <Route path="codici" element={<Codes contest={contest} />} />
+        <Route path="giocate" element={<Plays contest={contest} />} />
+        <Route path="statistiche" element={<Stats contest={contest} />} />
+      </Routes>
+    </Stack>
+  );
+}

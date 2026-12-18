@@ -1,0 +1,109 @@
+body {
+  background: var(--mantine-color-gray-0);
+}
+
+.nav-link.active {
+  font-weight: 600;
+}
+
+/* Griglia della macchina: ripiani dall'alto in basso, piste da sinistra a destra. */
+.vend {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #2b2f3a, #1d2029);
+}
+
+.vend-shelf-label {
+  color: #9aa1b2;
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 4px;
+}
+
+.vend-slot {
+  position: relative;
+  min-height: 64px;
+  border-radius: 8px;
+  padding: 6px 6px 4px;
+  background: #f5f6fa;
+  border: 2px solid transparent;
+  cursor: pointer;
+  user-select: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  transition: transform 0.08s ease, border-color 0.08s ease;
+}
+
+.vend-slot:hover {
+  transform: translateY(-1px);
+}
+
+.vend-slot.selected {
+  border-color: var(--mantine-color-indigo-5);
+  background: var(--mantine-color-indigo-0);
+}
+
+.vend-slot.disabled {
+  background: repeating-linear-gradient(45deg, #d9dbe2, #d9dbe2 6px, #e8e9ee 6px, #e8e9ee 12px);
+  color: #888;
+}
+
+.vend-code {
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.vend-cap {
+  font-size: 12px;
+  color: var(--mantine-color-dimmed);
+}
+
+.vend-spring {
+  font-size: 10px;
+  color: var(--mantine-color-indigo-7);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.live-dot.on {
+  background: var(--mantine-color-teal-6);
+  box-shadow: 0 0 0 0 rgba(18, 184, 134, 0.6);
+  animation: pulse 2s infinite;
+}
+
+.live-dot.off {
+  background: var(--mantine-color-red-6);
+}
+
+@keyframes pulse {
+  0% { box-shadow: 0 0 0 0 rgba(18, 184, 134, 0.6); }
+  70% { box-shadow: 0 0 0 8px rgba(18, 184, 134, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(18, 184, 134, 0); }
+}
+
+.flash-row {
+  animation: flash 1.5s ease-out;
+}
+
+@keyframes flash {
+  from { background: var(--mantine-color-yellow-1); }
+  to { background: transparent; }
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.04em;
+}
