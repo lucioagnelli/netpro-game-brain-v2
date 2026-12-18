@@ -15,6 +15,26 @@ body {
   background: linear-gradient(180deg, #2b2f3a, #1d2029);
 }
 
+.vend-shelf-label,
+.vend-col-label {
+  cursor: pointer;
+  border-radius: 6px;
+  user-select: none;
+}
+
+.vend-shelf-label:hover,
+.vend-col-label:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.vend-col-label {
+  color: #9aa1b2;
+  font-size: 11px;
+  text-align: center;
+  padding: 2px 0;
+}
+
 .vend-shelf-label {
   color: #9aa1b2;
   font-size: 11px;
@@ -44,8 +64,9 @@ body {
 }
 
 .vend-slot.selected {
-  border-color: var(--mantine-color-indigo-5);
-  background: var(--mantine-color-indigo-0);
+  border-color: var(--mantine-color-yellow-5);
+  background: var(--mantine-color-yellow-1);
+  box-shadow: 0 0 0 2px rgba(250, 176, 5, 0.35);
 }
 
 .vend-slot.disabled {

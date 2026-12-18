@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Title, Stack, SimpleGrid, TextInput, NumberInput, Select, Button, Group, Text, Alert, Textarea, Badge, Paper } from '@mantine/core';
 import { IconInfoCircle, IconDeviceFloppy, IconSelectAll, IconX } from '@tabler/icons-react';
 import { useApi, useAction } from '../api.js';
@@ -110,7 +110,8 @@ function SlotsEditor({ machine }) {
   const [capacity, setCapacity] = useState('');
   const [spring, setSpring] = useState('');
   const [code, setCode] = useState('');
-  const save = useAction({ method: 'PUT', path: '/machine/slots', invalidate: [['machine']], success: 'Piste aggiornate', onSuccess: () => setSelected(new Set()) });
+  const paint = useRef(null); // trascinamento in corso: { add: boolean, moved: boolean }
+  const save = useAction({ method: 'PUT', path: '/machine/slots', invalidate: [['machine']], success: (m, vars) => `${vars.body.slots.length} piste aggiornate` });
   const rows = useMemo(() => {
     const r = [];
     for (let i = 1; i <= machine.rows; i++) r.push(machine.slots.filter((s) => s.row_idx === i));
@@ -118,6 +119,7 @@ function SlotsEditor({ machine }) {
   }, [machine]);
   const sel = machine.slots.filter((s) => selected.has(s.id));
   const single = sel.length === 1 ? sel[0] : null;
+  const selKey = [...selected].sort().join(',');
 
   useEffect(() => {
     // Precompila il pannello con i valori comuni alle piste selezionate.
@@ -126,44 +128,113 @@ function SlotsEditor({ machine }) {
     setSpring(same('spring'));
     setCode(single ? single.code : '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected, machine]);
+  }, [selKey, machine]);
 
-  // Clic: seleziona solo quella pista (o deseleziona). Ctrl/Shift+clic: aggiunge o toglie.
-  const toggle = (id, e) =>
+  // Aggiunge o toglie un gruppo di piste: se sono già tutte selezionate le toglie, altrimenti le aggiunge.
+  const toggleGroup = (ids) =>
     setSelected((cur) => {
-      if (e?.shiftKey || e?.ctrlKey || e?.metaKey) {
-        const n = new Set(cur);
-        if (n.has(id)) n.delete(id);
+      const n = new Set(cur);
+      const all = ids.every((id) => n.has(id));
+      for (const id of ids) {
+        if (all) n.delete(id);
         else n.add(id);
-        return n;
       }
-      return cur.size === 1 && cur.has(id) ? new Set() : new Set([id]);
+      return n;
     });
-  const selectRow = (r) => setSelected(new Set(rows[r].map((s) => s.id)));
+  const setOne = (id, add) =>
+    setSelected((cur) => {
+      if (cur.has(id) === add) return cur;
+      const n = new Set(cur);
+      if (add) n.add(id);
+      else n.delete(id);
+      return n;
+    });
+
+  // Clic o trascinamento (mouse e touch): la prima pista decide se si aggiunge o si toglie.
+  const slotAt = (e) => {
+    const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-slot]');
+    return el ? Number(el.dataset.slot) : null;
+  };
+  const onPointerDown = (e) => {
+    const id = slotAt(e);
+    if (id == null) return;
+    e.preventDefault();
+    const add = !selected.has(id);
+    paint.current = { add };
+    setOne(id, add);
+  };
+  const onPointerMove = (e) => {
+    if (!paint.current) return;
+    const id = slotAt(e);
+    if (id != null) setOne(id, paint.current.add);
+  };
+  useEffect(() => {
+    const end = () => (paint.current = null);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+    return () => {
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+    };
+  }, []);
+
   const apply = (patch) => save.mutate({ body: { slots: sel.map((s) => ({ id: s.id, ...patch })) } });
+  const applyFields = () =>
+    apply({
+      ...(capacity !== '' ? { capacity: Number(capacity) } : {}),
+      // Con più piste un campo vuoto significa "lascia com'è"; con una sola si può svuotare.
+      ...(single || spring !== '' ? { spring } : {}),
+      ...(single && code ? { code } : {}),
+    });
+  const capacities = [...new Set(machine.slots.map((s) => s.capacity))].sort((a, b) => a - b);
+  const allIds = machine.slots.map((s) => s.id);
 
   return (
     <Section
       title="Piste"
-      description="Vista frontale della macchina. Clicca una pista per modificarla; Ctrl/Shift+clic o clic sul numero del ripiano per selezionarne più di una. La capienza dipende dal passo della molla."
-      right={
-        <Group gap="xs">
-          <Button size="xs" variant="subtle" leftSection={<IconSelectAll size={14} />} onClick={() => setSelected(new Set(machine.slots.map((s) => s.id)))}>
-            Tutte
-          </Button>
-          {selected.size > 0 && (
-            <Button size="xs" variant="subtle" color="gray" leftSection={<IconX size={14} />} onClick={() => setSelected(new Set())}>
-              Deseleziona
-            </Button>
-          )}
-        </Group>
-      }
+      description="Vista frontale della macchina. Clicca le piste (o trascina sopra più piste) per selezionarle; clicca R1, R2… o il numero di colonna per un'intera fila. Poi imposta la capienza per tutte insieme."
     >
+      <Group gap="xs" mb="sm">
+        <Button size="xs" variant="light" leftSection={<IconSelectAll size={14} />} onClick={() => setSelected(new Set(allIds))}>
+          Tutte
+        </Button>
+        <Button size="xs" variant="light" onClick={() => setSelected(new Set(machine.slots.filter((s) => s.enabled).map((s) => s.id)))}>
+          Solo attive
+        </Button>
+        <Button size="xs" variant="light" onClick={() => setSelected((cur) => new Set(allIds.filter((id) => !cur.has(id))))}>
+          Inverti
+        </Button>
+        {capacities.length > 1 &&
+          capacities.map((c) => (
+            <Button key={c} size="xs" variant="subtle" onClick={() => setSelected(new Set(machine.slots.filter((s) => s.capacity === c).map((s) => s.id)))}>
+              da {c} pz
+            </Button>
+          ))}
+        <Button size="xs" variant="subtle" color="gray" leftSection={<IconX size={14} />} onClick={() => setSelected(new Set())} disabled={selected.size === 0}>
+          Deseleziona
+        </Button>
+      </Group>
       <SimpleGrid cols={{ base: 1, lg: 3 }} spacing="md">
         <div style={{ gridColumn: 'span 2' }}>
-          <div className="vend" style={{ gridTemplateColumns: `28px repeat(${machine.cols}, minmax(52px, 1fr))` }}>
+          <div
+            className="vend"
+            style={{ gridTemplateColumns: `28px repeat(${machine.cols}, minmax(52px, 1fr))`, touchAction: 'none' }}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+          >
+            <div />
+            {Array.from({ length: machine.cols }, (_, c) => (
+              <div
+                key={c}
+                className="vend-col-label"
+                title="Seleziona la colonna"
+                onClick={() => toggleGroup(machine.slots.filter((s) => s.col_idx === c + 1).map((s) => s.id))}
+              >
+                {c + 1}
+              </div>
+            ))}
             {rows.map((r, i) => (
-              <Row key={i} index={i} slots={r} selected={selected} toggle={toggle} selectRow={selectRow} />
+              <Row key={i} index={i} slots={r} selected={selected} onRow={() => toggleGroup(r.map((s) => s.id))} />
             ))}
           </div>
         </div>
@@ -173,36 +244,47 @@ function SlotsEditor({ machine }) {
               Seleziona una o più piste per impostare capienza, tipo di molla, codice di selezione o disattivarle.
             </Alert>
           ) : (
-            <Stack>
-              <Group justify="space-between">
-                <Text fw={700}>{single ? `Pista ${single.code}` : `${sel.length} piste selezionate`}</Text>
-                <Badge variant="light">{fmtNum(sel.filter((s) => s.enabled).reduce((a, s) => a + s.capacity, 0))} pezzi</Badge>
-              </Group>
-              {single && <TextInput label="Codice selezione" description="Il numero inviato alla macchina" value={code} onChange={(e) => setCode(e.currentTarget.value.replace(/\D/g, ''))} className="mono" />}
-              <NumberInput label="Capienza (pezzi)" value={capacity} onChange={setCapacity} min={0} max={999} allowDecimal={false} placeholder={sel.length > 1 ? 'valori diversi' : undefined} />
-              <TextInput label="Molla / passo" placeholder="es. passo 10, molla larga" value={spring} onChange={(e) => setSpring(e.currentTarget.value)} />
-              <Button
-                onClick={() =>
-                  apply({
-                    ...(capacity !== '' ? { capacity: Number(capacity) } : {}),
-                    // Con più piste un campo vuoto significa "lascia com'è"; con una sola si può svuotare.
-                    ...(single || spring !== '' ? { spring } : {}),
-                    ...(single && code ? { code } : {}),
-                  })
-                }
-                loading={save.isPending}
-              >
-                Applica
-              </Button>
-              <Group grow>
-                <Button variant="light" color="teal" onClick={() => apply({ enabled: true })} disabled={sel.every((s) => s.enabled)}>
-                  Attiva
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                applyFields();
+              }}
+            >
+              <Stack>
+                <Group justify="space-between">
+                  <Text fw={700}>{single ? `Pista ${single.code}` : `${sel.length} piste selezionate`}</Text>
+                  <Badge variant="light">{fmtNum(sel.filter((s) => s.enabled).reduce((a, s) => a + s.capacity, 0))} pezzi</Badge>
+                </Group>
+                {!single && (
+                  <Text size="xs" c="dimmed" lineClamp={3}>
+                    {sel.map((s) => s.code).join(', ')}
+                  </Text>
+                )}
+                {single && <TextInput label="Codice selezione" description="Il numero inviato alla macchina" value={code} onChange={(e) => setCode(e.currentTarget.value.replace(/\D/g, ''))} className="mono" />}
+                <NumberInput
+                  label={single ? 'Capienza (pezzi)' : 'Capienza per ogni pista (pezzi)'}
+                  description={!single && capacity === '' ? 'Le piste selezionate hanno capienze diverse: lascia vuoto per non cambiarle' : undefined}
+                  value={capacity}
+                  onChange={setCapacity}
+                  min={0}
+                  max={999}
+                  allowDecimal={false}
+                  placeholder={sel.length > 1 ? 'valori diversi' : undefined}
+                />
+                <TextInput label="Molla / passo" placeholder={sel.length > 1 && spring === '' ? 'lascia vuoto per non cambiare' : 'es. passo 10, molla larga'} value={spring} onChange={(e) => setSpring(e.currentTarget.value)} />
+                <Button type="submit" loading={save.isPending}>
+                  Applica a {single ? 'questa pista' : `${sel.length} piste`}
                 </Button>
-                <Button variant="light" color="gray" onClick={() => apply({ enabled: false })} disabled={sel.every((s) => !s.enabled)}>
-                  Disattiva
-                </Button>
-              </Group>
-            </Stack>
+                <Group grow>
+                  <Button variant="light" color="teal" onClick={() => apply({ enabled: true })} disabled={sel.every((s) => s.enabled)}>
+                    Attiva
+                  </Button>
+                  <Button variant="light" color="gray" onClick={() => apply({ enabled: false })} disabled={sel.every((s) => !s.enabled)}>
+                    Disattiva
+                  </Button>
+                </Group>
+              </Stack>
+            </form>
           )}
         </Paper>
       </SimpleGrid>
@@ -210,14 +292,14 @@ function SlotsEditor({ machine }) {
   );
 }
 
-function Row({ index, slots, selected, toggle, selectRow }) {
+function Row({ index, slots, selected, onRow }) {
   return (
     <>
-      <div className="vend-shelf-label" style={{ cursor: 'pointer' }} onClick={() => selectRow(index)} title="Seleziona il ripiano">
+      <div className="vend-shelf-label" onClick={onRow} title="Seleziona il ripiano">
         R{index + 1}
       </div>
       {slots.map((s) => (
-        <div key={s.id} className={`vend-slot${selected.has(s.id) ? ' selected' : ''}${s.enabled ? '' : ' disabled'}`} onClick={(e) => toggle(s.id, e)}>
+        <div key={s.id} data-slot={s.id} className={`vend-slot${selected.has(s.id) ? ' selected' : ''}${s.enabled ? '' : ' disabled'}`}>
           <div className="vend-code">{s.code}</div>
           {s.spring && <div className="vend-spring">{s.spring}</div>}
           <div className="vend-cap">{s.enabled ? `${s.capacity} pz` : 'off'}</div>
@@ -226,4 +308,3 @@ function Row({ index, slots, selected, toggle, selectRow }) {
     </>
   );
 }
-
