@@ -32,16 +32,20 @@ Gira su un Raspberry Pi collegato a **una** macchina; i concorsi si susseguono s
   con grafico, statistiche, codici e previsione dei refill in un unico documento.
 - **Macchina**: matricola, modello, ripiani × piste, numerazione delle selezioni, capienza e tipo di
   molla per singola pista (le molle non hanno tutte lo stesso passo), parametri della porta seriale.
+- **Comunicazione con la macchina**: comandi di erogazione alla Adimac via seriale, Arduino per pulsante
+  ed effetti LED, simulatore per provare tutto senza hardware, erogazione di prova, traffico seriale in
+  tempo reale. Le vincite vengono erogate automaticamente dalla pista più carica.
 - **Tempo reale**: dashboard, giocate e statistiche si aggiornano da sole (Server-Sent Events).
 - **Accesso con utente e password** e registro di tutte le operazioni.
 
-Ancora da definire (servono le specifiche): protocollo seriale della macchina, modalità con cui il
-cliente avvia la giocata e inserisce il codice, assegnazione dei premi alle piste e scorte per pista.
+Ancora da definire (servono le specifiche): modalità con cui il cliente avvia la giocata e inserisce
+il codice, assegnazione di premi diversi a piste diverse. Da verificare sulla macchina: la conferma
+di erogazione `aa 30 aa`.
 
 ## Tecnologie
 
 - **Server**: Node.js (≥ 24), Express 5, SQLite integrato in Node (`node:sqlite`, nessun server di
-  database da installare), ExcelJS.
+  database da installare), ExcelJS, pdfkit, serialport.
 - **Frontend**: React 19 a pagina singola, Vite, Mantine (componenti, date, grafici), TanStack Query.
 
 ## Installazione sul Raspberry
@@ -60,6 +64,9 @@ Il database è il file `data/npgb.sqlite`: per il backup basta copiarlo (meglio 
 `sqlite3 data/npgb.sqlite ".backup backup.sqlite"`).
 
 Per l'avvio automatico c'è il servizio systemd in `deploy/npgb.service`.
+
+Per usare le porte seriali l'utente deve appartenere al gruppo `dialout` (`sudo usermod -aG dialout netpro`,
+poi nuovo accesso).
 
 ## Sviluppo
 

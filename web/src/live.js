@@ -1,4 +1,19 @@
 import { useEffect, useState } from 'react';
+
+/**
+ * Eventi della comunicazione con la macchina (traffico seriale, stato porte, pulsante):
+ * non ricaricano dati, vengono passati ai componenti che li ascoltano.
+ */
+export const machineBus = new EventTarget();
+
+export function useMachineEvents(handler) {
+  useEffect(() => {
+    const fn = (e) => handler(e.type, e.detail);
+    const types = ['machine-log', 'machine-status', 'machine-button'];
+    for (const t of types) machineBus.addEventListener(t, fn);
+    return () => types.forEach((t) => machineBus.removeEventListener(t, fn));
+  }, [handler]);
+}
 import { useQueryClient } from '@tanstack/react-query';
 
 /**
@@ -25,6 +40,10 @@ export function useLive(enabled) {
     es.onerror = () => setConnected(false);
     es.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
+      if (msg.type?.startsWith('machine-')) {
+        machineBus.dispatchEvent(new CustomEvent(msg.type, { detail: msg }));
+        return;
+      }
       pending.add(JSON.stringify(['dashboard']));
       if (msg.type === 'machine') {
         // La capienza della macchina cambia le previsioni di refill di tutti i concorsi.

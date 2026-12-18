@@ -15,6 +15,7 @@ import * as codes from './services/codes.js';
 import * as plays from './services/plays.js';
 import * as stats from './services/stats.js';
 import * as refill from './services/refill.js';
+import { listSerialPorts } from './machine/transports.js';
 
 const STATUS_IT = { draft: 'Bozza', scheduled: 'Programmato', running: 'In corso', ended: 'Concluso' };
 const RESULT_IT = { win: 'Vinto', lose: 'Non vinto', rejected: 'Rifiutato' };
@@ -23,9 +24,10 @@ const MOMENT_IT = { won: 'Vinto', due: 'In attesa di giocata', expired: 'Scaduto
 
 /**
  * Crea l'applicazione Express.
- * options: { db, sessionSecret, playApiKey, webDist, now } — `now` è iniettabile per i test.
+ * options: { db, sessionSecret, playApiKey, webDist, now, machine } — `now` è iniettabile per i test,
+ * `machine` è il MachineController (comunicazione seriale); se assente le consegne restano manuali.
  */
-export function createApp({ db, sessionSecret, playApiKey, webDist, now = nowLocal, secureCookies = false }) {
+export function createApp({ db, sessionSecret, playApiKey, webDist, now = nowLocal, secureCookies = false, machine: ctl = null }) {
   const app = express();
   const live = createLiveHub();
   app.locals.live = live;
@@ -52,6 +54,18 @@ export function createApp({ db, sessionSecret, playApiKey, webDist, now = nowLoc
   const actor = (req) => req.session?.user?.username ?? 'device';
   const changed = (type, contestId) => live.emit(type, { contestId: contestId == null ? null : Number(contestId) });
 
+  // Eventi della macchina verso il browser: traffico seriale, stato delle porte, consegne, pulsante.
+  if (ctl) {
+    ctl.on('log', (entry) => live.emit('machine-log', { entry }));
+    ctl.on('status', () => live.emit('machine-status', { status: ctl.status() }));
+    ctl.on('delivery', (d) => changed('play', d.contestId));
+    ctl.on('button', () => live.emit('machine-button'));
+  }
+  const machineCtl = () => {
+    if (!ctl) throw new AppError('Comunicazione con la macchina non disponibile', { status: 409, code: 'MACHINE_OFF' });
+    return ctl;
+  };
+
   // ---------- Autenticazione ----------
   api.post('/auth/login', async (req, res) => {
     const user = await login(db, req.body.username, req.body.password, req.ip, now());
@@ -70,6 +84,8 @@ export function createApp({ db, sessionSecret, playApiKey, webDist, now = nowLoc
     if (!isDevice && !req.session?.user) throw new AppError('Non autorizzato', { status: 401, code: 'AUTH' });
     const r = plays.play(db, { code: req.body.code, source: isDevice ? String(req.body.source ?? 'device').slice(0, 20) : 'operatore' }, now());
     changed('play', r.contestId);
+    // Vincita: erogazione automatica in coda (LED, comando Adimac, conferma). L'esito arriva in tempo reale.
+    if (r.result === 'win' && ctl) ctl.deliverWin(r.playId).catch((e) => console.error('Erogazione', e));
     res.json(r);
   });
   api.post('/plays/:id/delivery', (req, res, next) => {
@@ -92,10 +108,33 @@ export function createApp({ db, sessionSecret, playApiKey, webDist, now = nowLoc
 
   // ---------- Macchina ----------
   api.get('/machine', (req, res) => res.json(machine.getMachine(db)));
-  api.put('/machine', (req, res) => {
+  api.put('/machine', async (req, res) => {
     const m = machine.updateMachine(db, req.body, actor(req), now());
+    if (ctl) await ctl.restart(); // porta o parametri seriali possono essere cambiati
     changed('machine');
     res.json(m);
+  });
+  api.put('/machine/comm', async (req, res) => {
+    const m = machine.updateComm(db, req.body, actor(req), now());
+    await machineCtl().restart();
+    changed('machine');
+    res.json(m);
+  });
+  api.get('/machine/status', (req, res) => res.json({ status: machineCtl().status(), log: ctl.logBuf.slice(-200) }));
+  api.get('/machine/ports', async (req, res) => res.json(await listSerialPorts()));
+  api.post('/machine/reconnect', async (req, res) => {
+    await machineCtl().restart();
+    res.json(ctl.status());
+  });
+  api.post('/machine/test/vend', async (req, res) => {
+    const code = String(req.body.code ?? '');
+    if (!db.prepare('SELECT 1 FROM machine_slots WHERE code = ?').get(code)) throw new AppError(`Pista ${code} inesistente`);
+    res.json(await machineCtl().testVend(code, actor(req)));
+  });
+  api.post('/machine/test/led', async (req, res) => res.json({ ended: await machineCtl().testLed() }));
+  api.post('/machine/sim/button', (req, res) => {
+    machineCtl().pressButton();
+    res.json({ ok: true });
   });
   api.put('/machine/slots', (req, res) => {
     const m = machine.updateSlots(db, req.body.slots, actor(req), now());

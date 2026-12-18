@@ -4,6 +4,7 @@ import { IconInfoCircle, IconDeviceFloppy, IconSelectAll, IconX } from '@tabler/
 import { useApi, useAction } from '../api.js';
 import { Section, StatCard, ConfirmModal } from '../components/ui.jsx';
 import { fmtNum } from '../format.js';
+import MachineComm from './MachineComm.jsx';
 
 const BAUD = ['1200', '2400', '4800', '9600', '19200', '38400', '57600', '115200'];
 
@@ -22,6 +23,7 @@ export default function Machine() {
       <SlotsEditor machine={data} />
       {/* key: il form si reinizializza solo dopo un salvataggio, non a ogni aggiornamento dei dati. */}
       <ConfigForm key={data.updated_at ?? 'new'} machine={data} />
+      <MachineComm machine={data} />
     </Stack>
   );
 }

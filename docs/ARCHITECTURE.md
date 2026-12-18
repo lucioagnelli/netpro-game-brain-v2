@@ -61,8 +61,30 @@ Sei cifre (000000–999999), univoci su tutta l'installazione, monouso, legati a
 esclusi i codici deboli e il totale è limitato a metà dello spazio, per tenere bassa la probabilità
 di indovinarne uno.
 
+## Comunicazione con la macchina (`server/src/machine/`)
+
+Il protocollo è quello degli script testati sulla macchina (`NPGB/mainstart.py`, `NPGB/main.py`).
+
+- **Adimac** (porta e parametri in "Configurazione", di norma 9600 8N2): erogazione `00 21 <selezione BCD>`
+  (pista 38 → `00 21 38`); conferma attesa `aa 30 aa`. Nello script originale la lettura della
+  conferma era commentata, quindi è configurabile: *attendi e annota* (default), *obbligatoria*, *non attendere*.
+- **Arduino** (pulsante e LED, 9600): riceve `B` = pulsante premuto; invio `L` = avvia effetto LED;
+  riceve `E` = effetto terminato. Se `E` non arriva entro il timeout si eroga comunque.
+- `protocol.js`: codifica/decodifica dei comandi. `transports.js`: porta seriale reale (`serialport`)
+  e simulatori. `controller.js`: connessione con riconnessione automatica ogni 5 s, coda (un'erogazione
+  alla volta), scelta della pista, registro del traffico in memoria inviato al browser in tempo reale.
+- Flusso di una vincita: `POST /api/play` → vincita → in coda: LED `L`…`E` → `00 21 <pista>` → conferma
+  → consegna della giocata `delivered` (o `failed` con nota). Con modalità *Disattivata* la consegna
+  resta da confermare a mano.
+- Scelta della pista: tra le attive, quella con più pezzi stimati (capienza − erogazioni dall'ultimo
+  carico/refill), a parità la usata meno di recente: le piste si svuotano in modo uniforme.
+- Con Node 26 su Raspberry, `serialport` non completa la lettura finché un altro evento non risveglia
+  il ciclo di Node: il trasporto tiene un timer da 20 ms mentre la porta è aperta (test con `socat`).
+- Il pulsante dell'Arduino per ora viene solo mostrato e registrato: come avviare la giocata
+  (codice a 6 cifre, touchscreen) è ancora da definire.
+
 ## Da completare
 
-- Servizio di comunicazione seriale con la macchina (protocollo da definire).
+- Verifica sul campo della conferma `aa 30 aa` e dei tempi di erogazione.
 - Modalità di ingaggio della giocata e touchscreen.
 - Associazione premi ↔ piste e scorte per singola pista.
