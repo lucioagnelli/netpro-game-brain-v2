@@ -2,6 +2,7 @@ import { dayOf, dateRange } from '../time.js';
 import { getContest, activeContest, nextContest } from './contests.js';
 import { codesSummary } from './codes.js';
 import { getPlan } from './plan.js';
+import { getRefill } from './refill.js';
 
 export function contestStats(db, contestId, now) {
   const contest = getContest(db, contestId, now);
@@ -93,8 +94,11 @@ export function dashboard(db, now) {
   const contest = active ?? next;
   let stats = null;
   let recent = [];
+  let refill = null;
   if (contest) {
     stats = contestStats(db, contest.id, now);
+    const r = getRefill(db, contest.id, now);
+    refill = { stock: r.stock, capacity: r.machine.capacity, tracked: r.tracked, next_visit: r.next_visit, refill_count: r.refill_count, initial_load: r.initial_load };
     recent = db
       .prepare('SELECT id, played_at, code, result, reason, delivery, slot_code FROM plays WHERE contest_id = ? ORDER BY id DESC LIMIT 15')
       .all(contest.id);
@@ -114,6 +118,7 @@ export function dashboard(db, now) {
     contest,
     stats,
     recent,
+    refill,
     today: Array.from({ length: 24 }, (_, h) => ({ hour: h, plays: th.get(h)?.plays ?? 0, wins: th.get(h)?.wins ?? 0 })),
     contests: db.prepare('SELECT COUNT(*) AS n FROM contests').get().n,
   };

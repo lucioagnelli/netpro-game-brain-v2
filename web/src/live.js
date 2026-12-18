@@ -26,8 +26,11 @@ export function useLive(enabled) {
     es.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
       pending.add(JSON.stringify(['dashboard']));
-      if (msg.type === 'machine') pending.add(JSON.stringify(['machine']));
-      else {
+      if (msg.type === 'machine') {
+        // La capienza della macchina cambia le previsioni di refill di tutti i concorsi.
+        pending.add(JSON.stringify(['machine']));
+        pending.add(JSON.stringify(['contest']));
+      } else {
         pending.add(JSON.stringify(['contests']));
         if (msg.contestId != null) pending.add(JSON.stringify(['contest', String(msg.contestId)]));
       }

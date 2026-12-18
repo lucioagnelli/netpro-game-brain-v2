@@ -1,6 +1,6 @@
 import { Routes, Route, useParams, useNavigate, useLocation, Link, Navigate } from 'react-router';
 import { Title, Group, Text, Tabs, Stack, Anchor, Center, Loader } from '@mantine/core';
-import { IconInfoCircle, IconClock, IconCalendarStats, IconTicket, IconList, IconChartBar } from '@tabler/icons-react';
+import { IconInfoCircle, IconClock, IconCalendarStats, IconTicket, IconList, IconChartBar, IconTruckDelivery } from '@tabler/icons-react';
 import { useApi } from '../api.js';
 import { StatusBadge } from '../components/ui.jsx';
 import { fmtDate } from '../format.js';
@@ -10,11 +10,13 @@ import Plan from './contest/Plan.jsx';
 import Codes from './contest/Codes.jsx';
 import Plays from './contest/Plays.jsx';
 import Stats from './contest/Stats.jsx';
+import Refill from './contest/Refill.jsx';
 
 const TABS = [
   { value: 'riepilogo', label: 'Riepilogo', icon: IconInfoCircle },
   { value: 'orari', label: 'Orari', icon: IconClock },
   { value: 'piano', label: 'Piano vincite', icon: IconCalendarStats },
+  { value: 'refill', label: 'Refill', icon: IconTruckDelivery },
   { value: 'codici', label: 'Codici', icon: IconTicket },
   { value: 'giocate', label: 'Giocate', icon: IconList },
   { value: 'statistiche', label: 'Statistiche', icon: IconChartBar },
@@ -64,6 +66,7 @@ export default function ContestPage() {
         <Route index element={<Overview contest={contest} />} />
         <Route path="orari" element={<Hours contest={contest} />} />
         <Route path="piano" element={<Plan contest={contest} />} />
+        <Route path="refill" element={<Refill contest={contest} />} />
         <Route path="codici" element={<Codes contest={contest} />} />
         <Route path="giocate" element={<Plays contest={contest} />} />
         <Route path="statistiche" element={<Stats contest={contest} />} />

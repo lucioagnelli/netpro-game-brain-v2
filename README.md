@@ -6,7 +6,7 @@ Gira su un Raspberry Pi collegato a **una** macchina; i concorsi si susseguono s
 ## Funzionalità
 
 - **Concorsi**: nome, codice univoco, centro commerciale, città e posizione, date di inizio e fine,
-  numero premi complessivo. Il sistema impedisce concorsi con date sovrapposte.
+  numero massimo di premi (con il confronto con la capienza della macchina). Il sistema impedisce concorsi con date sovrapposte.
 - **Orari**: orario settimanale del centro commerciale ed eccezioni di calendario (festività,
   chiusure, aperture serali o ridotte).
 - **Piano vincite con ora, minuto e secondo vincente**:
@@ -16,6 +16,11 @@ Gira su un Raspberry Pi collegato a **una** macchina; i concorsi si susseguono s
     giornata) o *casuale pura*; generatore crittografico (`crypto.randomInt`);
   - i momenti non giocati restano in palio per le giocate successive oppure scadono a fine giornata;
   - vince la prima giocata effettuata dopo il momento vincente; export Excel del piano.
+- **Previsione dei refill**: regola per concorso, a macchina vuota oppure sotto una soglia di pezzi
+  (nella macchina o per pista). Calendario degli interventi con il momento consigliato, la scadenza
+  (l'erogazione che troverebbe la macchina vuota) e i pezzi da caricare; grafico della scorta giorno
+  per giorno. Registro di carico iniziale, refill e rettifiche: durante il concorso la previsione
+  parte dalla scorta reale (caricati − erogati).
 - **Codici di gioco**: lotti di codici numerici a 6 cifre, casuali, univoci e monouso, con export
   Excel (colonna in formato testo: gli zeri iniziali restano). Esclusi i codici facili da indovinare
   (111111, 123456, 121212…). Annullamento dei lotti diffusi per errore e verifica di un singolo codice.
@@ -29,7 +34,7 @@ Gira su un Raspberry Pi collegato a **una** macchina; i concorsi si susseguono s
 - **Accesso con utente e password** e registro di tutte le operazioni.
 
 Ancora da definire (servono le specifiche): protocollo seriale della macchina, modalità con cui il
-cliente avvia la giocata e inserisce il codice, assegnazione dei premi alle piste.
+cliente avvia la giocata e inserisce il codice, assegnazione dei premi alle piste e scorte per pista.
 
 ## Tecnologie
 

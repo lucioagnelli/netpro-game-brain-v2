@@ -217,3 +217,86 @@ test('macchina: griglia, numerazione e capienza per pista', () => {
   assert.equal(r.slots[0].capacity, 6); // posizione mantenuta
   assert.throws(() => updateMachine(db, { ...m, cols: 10, numbering: 'rowcol' }, 'test', T0), /al massimo 9/);
 });
+
+// ---------- Refill ----------
+import { simulateRefills, getRefill, saveRefillSettings, addStockLoad } from '../src/services/refill.js';
+
+const times = (n) => Array.from({ length: n }, (_, i) => `2027-01-04 ${String(9 + Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}:00`);
+
+test('simulazione refill a macchina vuota', () => {
+  const ev = times(25);
+  const r = simulateRefills({ events: ev, stock: 10, capacity: 10, threshold: 0, startAt: '2027-01-04 08:00:00' });
+  assert.deepEqual(r.visits.map((v) => [v.trigger_at, v.deadline_at, v.stock_before, v.quantity]), [
+    [ev[9], ev[10], 0, 10], // al 10° premio la macchina è vuota: refill prima dell'11°
+    [ev[19], ev[20], 0, 5], // ne restano 5 da erogare: si caricano solo 5 pezzi
+  ]);
+  assert.equal(r.shortage, 0);
+  assert.equal(r.finalStock, 0);
+});
+
+test('simulazione refill sotto soglia', () => {
+  const ev = times(25);
+  const r = simulateRefills({ events: ev, stock: 10, capacity: 10, threshold: 3, startAt: '2027-01-04 08:00:00' });
+  // Dopo il 7° premio restano 3 pezzi: refill di 7, entro il 10° premio (quello che troverebbe la macchina vuota).
+  assert.deepEqual(r.visits[0], { n: 1, trigger_at: ev[6], deadline_at: ev[10], urgent: false, stock_before: 3, quantity: 7, stock_after: 10, remaining_after: 8 });
+  assert.equal(r.visits.length, 3);
+  assert.equal(r.visits.at(-1).quantity, 1); // non si caricano più pezzi di quelli ancora da erogare
+  assert.equal(r.shortage, 0);
+  // Scorta già sotto soglia all'inizio: refill subito.
+  const now = simulateRefills({ events: ev.slice(0, 5), stock: 0, capacity: 10, threshold: 0, startAt: '2027-01-04 08:00:00' });
+  assert.equal(now.visits[0].trigger_at, '2027-01-04 08:00:00');
+  assert.equal(now.visits[0].urgent, true);
+});
+
+test('previsione refill del concorso: carico iniziale, piano, soglia per pista e carichi reali', () => {
+  const db = fresh();
+  const m = getMachine(db);
+  updateMachine(db, { ...m, rows: 2, cols: 5 }, 'test', T0); // 10 piste da 10 = 100 pezzi
+  const c = createContest(db, { ...base, total_prizes: 250 }, 'test', T0);
+  let r = getRefill(db, c.id, T0);
+  assert.equal(r.basis, 'estimate');
+  assert.equal(r.machine.capacity, 100);
+  assert.deepEqual(r.initial_load, { quantity: 100, before: '2027-01-04' });
+  assert.equal(r.refill_count, 2);
+  assert.equal(r.min_refills, 2);
+  assert.deepEqual(r.visits.map((v) => v.quantity), [100, 50]);
+  // Soglia: 2 pezzi per pista = 20 pezzi nella macchina.
+  r = saveRefillSettings(db, c.id, { refill_mode: 'threshold', refill_threshold: 2, refill_unit: 'slot' }, 'test', T0);
+  assert.equal(r.threshold_pieces, 20);
+  assert.equal(r.visits[0].stock_before, 20);
+  assert.equal(r.visits[0].quantity, 80);
+  assert.throws(() => saveRefillSettings(db, c.id, { refill_mode: 'threshold', refill_threshold: 10, refill_unit: 'slot' }, 'test', T0), /inferiore/);
+  // Piano generato e carichi reali registrati: la previsione parte dalla scorta effettiva.
+  generatePlan(db, c.id, 'test', T0);
+  generateBatch(db, c.id, { quantity: 50 }, 'test', T0);
+  assert.throws(() => addStockLoad(db, c.id, { kind: 'load', quantity: 120 }, 'test', T0), /capienza/);
+  r = addStockLoad(db, c.id, { kind: 'load', quantity: 100 }, 'test', T0);
+  assert.equal(r.basis, 'plan');
+  assert.equal(r.stock, 100);
+  const codes = db.prepare('SELECT code FROM codes').all().map((x) => x.code);
+  const late = '2027-01-04 20:59:00';
+  for (const code of codes.slice(0, 40)) play(db, { code }, late);
+  r = getRefill(db, c.id, late);
+  assert.ok(r.dispensed > 0);
+  assert.equal(r.stock, 100 - r.dispensed);
+  assert.equal(r.to_dispense, 250 - r.dispensed);
+  assert.equal(r.suggested_load, Math.min(100, r.to_dispense) - r.stock);
+});
+
+test('refill: registrazione iniziata a concorso avviato e refill urgente', () => {
+  const { db, c, codes } = setupRunning(20);
+  const t = '2027-01-10 19:59:00'; // tutti i momenti sono scaduti
+  for (const code of codes.slice(0, 12)) play(db, { code }, t);
+  let r = getRefill(db, c.id, t);
+  assert.equal(r.dispensed, 12);
+  assert.equal(r.tracked, false);
+  // Primo carico registrato a metà concorso: contano solo le erogazioni successive.
+  r = addStockLoad(db, c.id, { kind: 'load', quantity: 5 }, 'test', '2027-01-10 19:59:30');
+  assert.equal(r.stock, 5);
+  assert.equal(r.next_visit.urgent, false); // 5 pezzi bastano fino a quando non si svuota
+  for (const code of codes.slice(12, 17)) play(db, { code }, '2027-01-10 19:59:40');
+  r = getRefill(db, c.id, '2027-01-10 19:59:50');
+  assert.equal(r.stock, 0);
+  assert.equal(r.next_visit.urgent, true); // vuota adesso, con 3 premi ancora in palio
+  assert.equal(r.next_visit.quantity, 3);
+});

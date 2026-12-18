@@ -13,6 +13,7 @@ import * as plan from './services/plan.js';
 import * as codes from './services/codes.js';
 import * as plays from './services/plays.js';
 import * as stats from './services/stats.js';
+import * as refill from './services/refill.js';
 
 const STATUS_IT = { draft: 'Bozza', scheduled: 'Programmato', running: 'In corso', ended: 'Concluso' };
 const RESULT_IT = { win: 'Vinto', lose: 'Non vinto', rejected: 'Rifiutato' };
@@ -214,6 +215,24 @@ export function createApp({ db, sessionSecret, playApiKey, webDist, now = nowLoc
         rows: rows.map((r) => ({ ...r, status: STATUS[r.status] })),
       },
     ]);
+  });
+
+  // ---------- Refill e carichi ----------
+  api.get('/contests/:id/refill', (req, res) => res.json(refill.getRefill(db, req.params.id, now())));
+  api.put('/contests/:id/refill', (req, res) => {
+    const r = refill.saveRefillSettings(db, req.params.id, req.body, actor(req), now());
+    changed('refill', req.params.id);
+    res.json(r);
+  });
+  api.post('/contests/:id/stock', (req, res) => {
+    const r = refill.addStockLoad(db, req.params.id, req.body, actor(req), now());
+    changed('refill', req.params.id);
+    res.status(201).json(r);
+  });
+  api.delete('/contests/:id/stock/:loadId', (req, res) => {
+    const r = refill.deleteStockLoad(db, req.params.id, req.params.loadId, actor(req), now());
+    changed('refill', req.params.id);
+    res.json(r);
   });
 
   // ---------- Giocate e statistiche ----------

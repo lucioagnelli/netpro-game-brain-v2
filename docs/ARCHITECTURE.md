@@ -42,6 +42,19 @@ netpro-game-brain-v2/
 **Vincita**: alla giocata vince il momento più vecchio già scaduto e non ancora assegnato.
 Con "scadono a fine giornata" valgono solo i momenti del giorno stesso.
 
+## Previsione dei refill (`services/refill.js`)
+
+- **Domanda**: ogni momento vincente non ancora vinto è un premio che uscirà a quell'ora (quelli già
+  scaduti escono alla prossima giocata, cioè subito). Senza piano generato, i premi di ogni giorno sono
+  distribuiti uniformemente nell'orario di apertura.
+- **Scorta di partenza**: se ci sono carichi registrati, pezzi caricati − premi erogati dopo la prima
+  registrazione. Altrimenti, a concorso non iniziato, il primo intervento è il carico iniziale; a concorso
+  iniziato si assume la macchina piena all'inizio (con avviso).
+- **Regola**: soglia in pezzi = 0 (macchina vuota), N, oppure N × piste attive (per pista: si assume
+  che le piste si svuotino in modo uniforme). Quando dopo un'erogazione la scorta è ≤ soglia e restano
+  più premi della scorta, si prevede un refill che riempie fino alla capienza senza superare i premi
+  ancora da erogare. "Entro" è l'istante dell'erogazione che troverebbe la macchina vuota.
+
 ## Codici
 
 Sei cifre (000000–999999), univoci su tutta l'installazione, monouso, legati a un concorso. Sono
@@ -52,4 +65,4 @@ di indovinarne uno.
 
 - Servizio di comunicazione seriale con la macchina (protocollo da definire).
 - Modalità di ingaggio della giocata e touchscreen.
-- Associazione premi ↔ piste e scorte.
+- Associazione premi ↔ piste e scorte per singola pista.

@@ -1,7 +1,7 @@
 import { Link } from 'react-router';
 import { Title, Text, SimpleGrid, Group, Button, Paper, Table, Stack, Badge, Alert } from '@mantine/core';
 import { BarChart } from '@mantine/charts';
-import { IconPlayerPlay, IconTrophy, IconTicket, IconGift, IconAlertTriangle, IconPlus } from '@tabler/icons-react';
+import { IconPlayerPlay, IconTrophy, IconTicket, IconGift, IconAlertTriangle, IconPlus, IconTruckDelivery } from '@tabler/icons-react';
 import { useApi } from '../api.js';
 import { StatCard, StatusBadge, MapBadge, Section } from '../components/ui.jsx';
 import { fmtDate, fmtNum, fmtDateTime, fmtTime, RESULT, DELIVERY, REJECT_REASON } from '../format.js';
@@ -9,7 +9,7 @@ import { fmtDate, fmtNum, fmtDateTime, fmtTime, RESULT, DELIVERY, REJECT_REASON 
 export default function Dashboard() {
   const { data } = useApi(['dashboard'], '/dashboard', { refetchInterval: 60_000 });
   if (!data) return null;
-  const { contest, stats, recent, today, active } = data;
+  const { contest, stats, recent, today, active, refill } = data;
 
   if (!contest) {
     return (
@@ -30,6 +30,9 @@ export default function Dashboard() {
   const issues = [];
   if (!contest.plan_generated_at) issues.push('Il piano vincite non è ancora stato generato.');
   if (stats.codes.total === 0) issues.push('Non sono ancora stati generati i codici di gioco.');
+  const nv = refill?.next_visit;
+  if (nv?.urgent) issues.push(`Refill urgente: la macchina è vuota (${fmtNum(nv.quantity)} pezzi da caricare).`);
+  else if (nv && nv.trigger_at.slice(0, 10) <= data.now.slice(0, 10)) issues.push(`Refill previsto oggi alle ${nv.trigger_at.slice(11, 16)} (${fmtNum(nv.quantity)} pezzi)${nv.deadline_at ? `, entro ${fmtDateTime(nv.deadline_at).slice(0, 16)}` : ''}.`);
   if (t.pending + t.failed > 0) issues.push(`${t.pending + t.failed} premi vinti non risultano consegnati.`);
 
   return (
@@ -61,11 +64,18 @@ export default function Dashboard() {
         </Alert>
       )}
 
-      <SimpleGrid cols={{ base: 2, md: 4 }}>
+      <SimpleGrid cols={{ base: 2, md: 5 }}>
         <StatCard label="Giocate oggi" value={fmtNum(t.today_plays)} hint={`${fmtNum(t.plays)} in totale`} icon={IconPlayerPlay} />
         <StatCard label="Vincite oggi" value={fmtNum(t.today_wins)} hint={`${fmtNum(t.wins)} in totale`} icon={IconTrophy} color="teal" />
         <StatCard label="Premi residui" value={fmtNum(p.remaining)} hint={`${fmtNum(p.due)} in attesa di giocata`} icon={IconGift} color="orange" />
         <StatCard label="Codici disponibili" value={fmtNum(stats.codes.available)} hint={`${fmtNum(stats.codes.used)} usati su ${fmtNum(stats.codes.total)}`} icon={IconTicket} color="grape" />
+        <StatCard
+          label="Scorta macchina"
+          value={refill ? `${fmtNum(refill.stock)} / ${fmtNum(refill.capacity)}` : '—'}
+          hint={nv ? `prossimo refill ${fmtDateTime(nv.trigger_at).slice(0, 16)}` : 'nessun refill previsto'}
+          icon={IconTruckDelivery}
+          color={nv?.urgent ? 'red' : 'teal'}
+        />
       </SimpleGrid>
 
       <SimpleGrid cols={{ base: 1, lg: 2 }}>

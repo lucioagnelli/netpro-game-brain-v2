@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { TextInput, NumberInput, Textarea, Button, Group, SimpleGrid, Stack, Alert } from '@mantine/core';
 import { DatePickerInput } from '@mantine/dates';
 import { IconLock } from '@tabler/icons-react';
+import { useApi } from '../api.js';
 
 const EMPTY = { code: '', name: '', venue: '', city: '', address: '', start_date: null, end_date: null, total_prizes: 100, notes: '' };
 
@@ -14,6 +15,14 @@ export default function ContestForm({ initial, onSubmit, loading, submitLabel = 
     setV((s) => ({ ...s, [k]: value }));
   };
   const range = [v.start_date, v.end_date];
+  const machine = useApi(['machine'], '/machine');
+  const capacity = machine.data?.summary.capacity ?? 0;
+  const prizes = Number(v.total_prizes) || 0;
+  const capacityHint = capacity
+    ? prizes > capacity
+      ? `Capienza macchina ${capacity} pezzi: servono almeno ${Math.ceil(prizes / capacity) - 1} refill`
+      : `Capienza macchina ${capacity} pezzi: nessun refill necessario`
+    : undefined;
 
   return (
     <form
@@ -47,7 +56,7 @@ export default function ContestForm({ initial, onSubmit, loading, submitLabel = 
             disabled={locked}
             required
           />
-          <NumberInput label="Numero premi complessivo" value={v.total_prizes} onChange={set('total_prizes')} min={0} max={1000000} thousandSeparator="." decimalSeparator="," allowDecimal={false} disabled={locked} required />
+          <NumberInput label="Numero massimo di premi del concorso" description={capacityHint} value={v.total_prizes} onChange={set('total_prizes')} min={0} max={1000000} thousandSeparator="." decimalSeparator="," allowDecimal={false} disabled={locked} required />
         </SimpleGrid>
         <Textarea label="Note" value={v.notes} onChange={set('notes')} autosize minRows={2} />
         <Group justify="flex-end">
