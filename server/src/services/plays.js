@@ -87,7 +87,7 @@ export function setDelivery(db, playId, { status, slot, note }, actor, now) {
       note ? str(note, 500) : null,
       p.id,
     );
-    logEvent(db, { type: 'play.delivery', actor, contestId: p.contest_id, level: status === 'failed' ? 'warn' : 'info', message: `Giocata #${p.id}: consegna ${status}` }, now);
+    logEvent(db, { type: 'play.delivery', actor, contestId: p.contest_id, level: status === 'failed' ? 'warn' : 'info', message: `Giocata #${p.id}: consegna ${{ pending: 'in attesa', delivered: 'avvenuta', failed: 'non riuscita' }[status]}` }, now);
     return db.prepare('SELECT * FROM plays WHERE id = ?').get(p.id);
   });
 }

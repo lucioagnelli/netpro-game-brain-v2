@@ -1,6 +1,6 @@
 import { Routes, Route, useParams, useNavigate, useLocation, Link, Navigate } from 'react-router';
-import { Title, Group, Text, Tabs, Stack, Anchor, Center, Loader } from '@mantine/core';
-import { IconInfoCircle, IconClock, IconCalendarStats, IconTicket, IconList, IconChartBar, IconTruckDelivery } from '@tabler/icons-react';
+import { Title, Group, Text, Tabs, Stack, Anchor, Center, Loader, Button } from '@mantine/core';
+import { IconInfoCircle, IconClock, IconCalendarStats, IconTicket, IconList, IconChartBar, IconTruckDelivery, IconFileTypePdf } from '@tabler/icons-react';
 import { useApi } from '../api.js';
 import { StatusBadge } from '../components/ui.jsx';
 import { fmtDate } from '../format.js';
@@ -40,19 +40,24 @@ export default function ContestPage() {
 
   return (
     <Stack>
-      <div>
-        <Anchor component={Link} to="/concorsi" size="sm">
-          ← Concorsi
-        </Anchor>
-        <Group gap="sm" mt={4}>
-          <Title order={2}>{contest.name}</Title>
-          <StatusBadge status={contest.status} />
-        </Group>
-        <Text c="dimmed">
-          <span className="mono">{contest.code}</span> · {contest.venue}
-          {contest.city ? `, ${contest.city}` : ''} · {fmtDate(contest.start_date)} → {fmtDate(contest.end_date)}
-        </Text>
-      </div>
+      <Group justify="space-between" align="flex-start">
+        <div>
+          <Anchor component={Link} to="/concorsi" size="sm">
+            ← Concorsi
+          </Anchor>
+          <Group gap="sm" mt={4}>
+            <Title order={2}>{contest.name}</Title>
+            <StatusBadge status={contest.status} />
+          </Group>
+          <Text c="dimmed">
+            <span className="mono">{contest.code}</span> · {contest.venue}
+            {contest.city ? `, ${contest.city}` : ''} · {fmtDate(contest.start_date)} → {fmtDate(contest.end_date)}
+          </Text>
+        </div>
+        <Button component="a" href={`/api/contests/${id}/report.pdf`} download variant="light" color="red" leftSection={<IconFileTypePdf size={18} />}>
+          Riepilogo PDF
+        </Button>
+      </Group>
       <Tabs value={tab} onChange={(v) => navigate(`/concorsi/${id}${v === 'riepilogo' ? '' : `/${v}`}`)} keepMounted={false}>
         <Tabs.List>
           {TABS.map((t) => (

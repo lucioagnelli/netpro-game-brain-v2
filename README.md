@@ -28,6 +28,8 @@ Gira su un Raspberry Pi collegato a **una** macchina; i concorsi si susseguono s
   vinto e consegna del premio; filtri, export Excel e giocata manuale dell'operatore.
 - **Statistiche**: giocate e vincite per giorno, fascia oraria e giorno della settimana, codici usati,
   giocate rifiutate per motivo, consegne da verificare.
+- **Riepilogo PDF del concorso**: dati, macchina, orari, regole del piano vincite, andamento giornaliero
+  con grafico, statistiche, codici e previsione dei refill in un unico documento.
 - **Macchina**: matricola, modello, ripiani × piste, numerazione delle selezioni, capienza e tipo di
   molla per singola pista (le molle non hanno tutte lo stesso passo), parametri della porta seriale.
 - **Tempo reale**: dashboard, giocate e statistiche si aggiornano da sole (Server-Sent Events).

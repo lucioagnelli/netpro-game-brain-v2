@@ -6,6 +6,7 @@ import { AppError } from './errors.js';
 import { nowLocal, WEEKDAYS } from './time.js';
 import { createLiveHub } from './live.js';
 import { sendXlsx } from './excel.js';
+import { contestReportPdf } from './pdf.js';
 import { login, changePassword, requireUser, deviceKeyOk } from './auth.js';
 import * as machine from './services/machine.js';
 import * as contests from './services/contests.js';
@@ -269,6 +270,13 @@ export function createApp({ db, sessionSecret, playApiKey, webDist, now = nowLoc
         rows,
       },
     ]);
+  });
+  api.get('/contests/:id/report.pdf', (req, res) => {
+    const c = contests.getContest(db, req.params.id, now());
+    const t = now();
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="riepilogo-${c.code.replace(/[^\w.-]/g, '_')}-${t.slice(0, 10)}.pdf"`);
+    contestReportPdf(db, c.id, t, res);
   });
   api.get('/contests/:id/stats', (req, res) => res.json(stats.contestStats(db, req.params.id, now())));
 

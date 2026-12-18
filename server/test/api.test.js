@@ -100,3 +100,13 @@ test('aggiornamenti in tempo reale (SSE)', async () => {
   assert.match(text, /"type":"machine"/);
   ctrl.abort();
 });
+
+test('riepilogo PDF del concorso', async () => {
+  const contests = (await call('GET', '/contests')).body;
+  const res = await call('GET', `/contests/${contests[0].id}/report.pdf`);
+  assert.equal(res.status, 200);
+  const buf = Buffer.from(res.body);
+  assert.equal(buf.subarray(0, 5).toString(), '%PDF-');
+  assert.ok(buf.length > 2000);
+  assert.equal((await call('GET', '/contests/9999/report.pdf')).status, 404);
+});
