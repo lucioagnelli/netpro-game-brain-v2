@@ -21,12 +21,13 @@ function appInfo() {
   return { name: 'netpro-game-brain', version, commit: commit?.slice(0, 7) ?? null, started_at: nowLocal() };
 }
 
+const APP = appInfo();
 const db = openDb(config.dbFile);
 const machine = new MachineController({ db, now: nowLocal });
 await machine.start().catch((e) => console.error('Avvio comunicazione macchina:', e.message));
-const app = createApp({ db, ...config, machine, clockOk: startClockWatch() });
+const app = createApp({ db, ...config, machine, clockOk: startClockWatch(), appInfo: APP });
 
-const telemetry = new Telemetry({ db, now: nowLocal, machine, kiosk: () => app.locals.kioskInfo(), app: appInfo(), dataDir: path.dirname(config.dbFile) });
+const telemetry = new Telemetry({ db, now: nowLocal, machine, kiosk: () => app.locals.kioskInfo(), app: APP, dataDir: path.dirname(config.dbFile) });
 app.locals.telemetry = telemetry;
 app.locals.live.subscribe((type) => telemetry.notify(type));
 telemetry.on('status', () => app.locals.live.emit('telemetry'));

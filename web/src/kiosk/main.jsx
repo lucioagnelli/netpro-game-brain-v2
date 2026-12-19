@@ -177,6 +177,11 @@ function Kiosk() {
         {screen.name === 'lose' && <Lose onTap={toCover} />}
         {screen.name === 'win' && <Win multi={contest?.prize_mode === 'multi'} prize={screen.prize} delivered={screen.delivery === 'delivered'} />}
         {screen.name === 'error' && <ErrorScreen kind={screen.kind} playId={screen.playId} />}
+        {state?.test && (
+          <div className="k-test">
+            MODALITÀ PROVA<span>giocate non valide per il concorso · fino alle {state.test.until.slice(11, 16)}</span>
+          </div>
+        )}
       </div>
     </div>
   );

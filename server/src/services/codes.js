@@ -44,7 +44,8 @@ export function generateBatch(db, contestId, input, actor, now, randomInt = cryp
   const batches = db.prepare('SELECT COUNT(*) AS n FROM code_batches WHERE contest_id = ?').get(contest.id).n;
   const label = str(input.label, 80) || `Lotto ${batches + 1}`;
   return tx(db, () => {
-    const existing = new Set(db.prepare('SELECT code FROM codes').all().map((r) => r.code));
+    // Si escludono anche i codici di servizio: un codice non può valere sia per i clienti sia per le prove.
+    const existing = new Set([...db.prepare('SELECT code FROM codes').all(), ...db.prepare('SELECT code FROM service_codes').all()].map((r) => r.code));
     const codes = drawCodes(quantity, existing, randomInt);
     const batchId = Number(
       db

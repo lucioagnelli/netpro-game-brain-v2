@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { logEvent } from '../db.js';
 import { AppError } from '../errors.js';
 import { setDelivery } from '../services/plays.js';
+import { setServiceDelivery } from '../services/service.js';
 import { encodeVend, hex, ADIMAC_ACK } from './protocol.js';
 import { serialTransport, simulatedAdimac } from './transports.js';
 
@@ -260,6 +261,36 @@ export class MachineController extends EventEmitter {
         return done('delivered', slot.code, r.acked === false ? 'Comando inviato, conferma della macchina non ricevuta' : null);
       } catch (e) {
         this.log('error', `Erogazione giocata #${play.id} non riuscita: ${e.message}`);
+        return done('failed', slot.code, `Erogazione non riuscita: ${e.message}`);
+      }
+    });
+  }
+
+  /**
+   * Eroga il premio di una giocata di prova (codice di servizio). Stessa scelta della pista delle
+   * giocate vere, ma la scorta non cambia: il premio di prova viene rimesso nella macchina.
+   * L'ora dell'ultima erogazione della pista si aggiorna, così prove successive usano piste diverse.
+   */
+  deliverService(playId) {
+    return this.enqueue(async () => {
+      const play = this.db.prepare('SELECT * FROM service_plays WHERE id = ?').get(playId);
+      if (!play || play.result !== 'win' || play.delivery !== 'pending') return null;
+      const done = (status, slot, note) => {
+        setServiceDelivery(this.db, play.id, { status, slot, note }, this.now());
+        this.emit('delivery', { playId: `T${play.id}`, contestId: play.contest_id, status, slot, service: true });
+        return { status, slot, note };
+      };
+      if (!this.config || this.config.driver === 'none') return done('failed', null, 'Comunicazione con la macchina disattivata');
+      const slot = pickSlot(this.db, play.contest_id, play.prize_id ?? null);
+      if (!slot) return done('failed', null, 'Nessuna pista attiva con capienza per questo premio');
+      try {
+        const r = await this.runVend(slot.code);
+        this.db.prepare('UPDATE machine_slots SET last_vend_at = ? WHERE id = ?').run(this.now(), slot.id);
+        logEvent(this.db, { type: 'service.vend', actor: 'machine', contestId: play.contest_id, message: `Prova: premio erogato dalla pista ${slot.code} (da rimettere nella pista)` }, this.now());
+        if (!r.ok) return done('failed', slot.code, 'Conferma di erogazione non ricevuta dalla macchina');
+        return done('delivered', slot.code, r.acked === false ? 'Comando inviato, conferma della macchina non ricevuta' : null);
+      } catch (e) {
+        this.log('error', `Erogazione di prova #${play.id} non riuscita: ${e.message}`);
         return done('failed', slot.code, `Erogazione non riuscita: ${e.message}`);
       }
     });

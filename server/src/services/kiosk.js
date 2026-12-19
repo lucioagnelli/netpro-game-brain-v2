@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { logEvent } from '../db.js';
 import { AppError } from '../errors.js';
 import { activeContest, getContest } from './contests.js';
+import { getTestMode } from './service.js';
 
 /** Formati accettati per la copertina del touchscreen. */
 export const COVER_TYPES = {
@@ -156,11 +157,13 @@ const NOT_READY = {
  * machine: stato del MachineController (null se non disponibile); clockOk: orologio sincronizzato.
  */
 export function kioskState(db, now, { machine, clockOk }) {
-  const c = activeContest(db, now);
+  // Modalità prova: il touchscreen gioca sul concorso in prova anche fuori dalle date e senza piano.
+  const tm = getTestMode(db, now);
+  const c = tm.active ? getContest(db, tm.contest_id, now) : activeContest(db, now);
   let reason = null;
   if (!clockOk) reason = 'CLOCK';
   else if (!c) reason = 'NO_CONTEST';
-  else if (!c.plan_generated_at) reason = 'NO_PLAN';
+  else if (!tm.active && !c.plan_generated_at) reason = 'NO_PLAN';
   else if (!machine || machine.driver === 'none') reason = 'MACHINE_OFF';
   else if (machine.status !== 'connected') reason = 'MACHINE_OFFLINE';
   return {
@@ -169,6 +172,7 @@ export function kioskState(db, now, { machine, clockOk }) {
     reason,
     message: reason ? NOT_READY[reason] : null,
     contest: c ? { id: c.id, name: c.name, venue: c.venue, prize_mode: c.prize_mode, cover: coverOf(c), invite: !!c.kiosk_invite } : null,
+    test: tm.active ? { until: tm.until } : null,
   };
 }
 

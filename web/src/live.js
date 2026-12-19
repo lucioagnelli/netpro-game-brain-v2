@@ -48,6 +48,7 @@ export function useLive(enabled) {
         return;
       }
       pending.add(JSON.stringify(['dashboard']));
+      if (msg.type === 'service') pending.add(JSON.stringify(['test-mode']));
       if (msg.type === 'machine') {
         // La capienza della macchina cambia le previsioni di refill di tutti i concorsi.
         pending.add(JSON.stringify(['machine']));

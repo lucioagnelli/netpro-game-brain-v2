@@ -19,6 +19,8 @@ import * as refill from './services/refill.js';
 import * as prizes from './services/prizes.js';
 import * as kiosk from './services/kiosk.js';
 import { slotStock, currentSlotStock } from './services/slotstock.js';
+import * as system from './services/system.js';
+import * as service from './services/service.js';
 import { getTelemetryConfig, saveTelemetryConfig, resetSync } from './telemetry/publisher.js';
 import { listSerialPorts } from './machine/transports.js';
 
@@ -45,6 +47,8 @@ export function createApp({
   clockOk = () => true,
   kioskGuard = kiosk.createKioskGuard(),
   telemetry = null,
+  appInfo = {},
+  runCommand = system.runCommand,
 }) {
   const app = express();
   const live = createLiveHub();
@@ -128,7 +132,27 @@ export function createApp({
     if (!st.ready) throw new AppError(st.message, { status: 409, code: st.reason });
     const locked = kioskGuard.lockedSeconds();
     if (locked) return res.status(429).json({ error: 'Troppi codici non validi', code: 'LOCKED', seconds: locked });
-    const r = plays.play(db, { code: req.body.code, source: isLocal(req) ? 'touchscreen' : 'touchscreen-prova' }, now());
+    const source = isLocal(req) ? 'touchscreen' : 'touchscreen-remoto';
+    const code = String(req.body.code ?? '').replace(/\s/g, '');
+    // Modalità prova: solo codici di servizio, in tabelle separate (nessun effetto su clienti, scorte, statistiche).
+    if (st.test) {
+      const r = service.servicePlay(db, { code, source }, now());
+      changed('service', r.contestId ?? st.contest?.id);
+      if (r.result === 'rejected') {
+        const g = kioskGuard.fail();
+        return res.json({ result: 'invalid', locked: g.locked ? g.seconds : 0 });
+      }
+      kioskGuard.reset();
+      if (r.result === 'win' && ctl) ctl.deliverService(r.playId).catch((e) => console.error('Erogazione di prova', e));
+      return res.json({ result: r.result, playId: `T${r.playId}`, prizeMode: r.prizeMode, prize: r.prizeMode === 'multi' ? r.prize?.name ?? null : null, test: true });
+    }
+    // Codice di servizio senza modalità prova: rifiutato come un codice non valido, senza toccare i codici dei clienti.
+    if (service.isServiceCode(db, code)) {
+      service.rejectServiceOutsideTest(db, code, source, now());
+      const g = kioskGuard.fail();
+      return res.json({ result: 'invalid', locked: g.locked ? g.seconds : 0 });
+    }
+    const r = plays.play(db, { code, source }, now());
     changed('play', r.contestId);
     if (r.result === 'rejected') {
       const g = kioskGuard.fail();
@@ -142,6 +166,11 @@ export function createApp({
     res.json({ result: r.result, playId: r.playId, prizeMode: r.prizeMode, prize: r.prizeMode === 'multi' ? r.prize?.name ?? null : null });
   });
   api.get('/kiosk/plays/:id', (req, res) => {
+    if (/^T\d+$/.test(req.params.id)) {
+      const t = db.prepare("SELECT id, delivery, slot_code FROM service_plays WHERE id = ? AND result = 'win'").get(Number(req.params.id.slice(1)));
+      if (!t) throw new AppError('Giocata non trovata', { status: 404, code: 'NOT_FOUND' });
+      return res.json({ id: `T${t.id}`, delivery: t.delivery, slot: t.slot_code });
+    }
     const p = db.prepare("SELECT id, result, delivery, slot_code FROM plays WHERE id = ? AND result = 'win'").get(Number(req.params.id));
     if (!p) throw new AppError('Giocata non trovata', { status: 404, code: 'NOT_FOUND' });
     res.json({ id: p.id, delivery: p.delivery, slot: p.slot_code });
@@ -212,6 +241,44 @@ export function createApp({
     await machineCtl().restart();
     changed('machine');
     res.json(m);
+  });
+  // ---------- Prove di gioco: modalità prova e codici di servizio ----------
+  api.get('/test-mode', (req, res) => res.json(service.getTestMode(db, now())));
+  api.post('/contests/:id/test-mode', (req, res) => {
+    const t = service.startTestMode(db, req.params.id, req.body, actor(req), now());
+    changed('service', req.params.id);
+    res.json(t);
+  });
+  api.delete('/test-mode', (req, res) => {
+    const t = service.stopTestMode(db, actor(req), now());
+    changed('service');
+    res.json(t);
+  });
+  api.get('/contests/:id/service', (req, res) =>
+    res.json({ batches: service.listServiceBatches(db, Number(req.params.id)), plays: service.listServicePlays(db, req.params.id), outcomes: service.OUTCOMES }),
+  );
+  api.post('/contests/:id/service/batches', (req, res) => {
+    const r = service.createServiceBatch(db, req.params.id, req.body, actor(req), now());
+    changed('service', req.params.id);
+    res.status(201).json(r);
+  });
+  api.post('/contests/:id/service/batches/:bid/void', (req, res) => {
+    service.voidServiceBatch(db, req.params.id, req.params.bid, actor(req), now());
+    changed('service', req.params.id);
+    res.json({ ok: true });
+  });
+  api.delete('/contests/:id/service/batches/:bid', (req, res) => {
+    service.deleteServiceBatch(db, req.params.id, req.params.bid, actor(req), now());
+    changed('service', req.params.id);
+    res.json({ ok: true });
+  });
+
+  // ---------- Sistema: riavvio di touchscreen, gestionale, Raspberry ----------
+  api.get('/system', async (req, res) => res.json(await system.systemInfo(db, { run: runCommand, app: appInfo, machine: ctl?.status() ?? null })));
+  api.post('/system/:action', async (req, res) => {
+    const r = await system.systemAction(db, req.params.action, { run: runCommand, machine: ctl?.status() ?? null, actor: actor(req), now: now() });
+    changed('event');
+    res.json(r);
   });
   api.get('/machine/status', (req, res) => res.json({ status: machineCtl().status(), log: ctl.logBuf.slice(-200) }));
   api.get('/machine/ports', async (req, res) => res.json(await listSerialPorts()));

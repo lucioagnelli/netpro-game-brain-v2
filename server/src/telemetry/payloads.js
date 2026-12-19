@@ -96,7 +96,7 @@ export function statusPayload({ db, now, machine, kiosk, app, dataDir, pending }
       capacity: m.slots.filter((s) => s.enabled).reduce((n, s) => n + s.capacity, 0),
     },
     comm: machine ? (({ driver, status, error, path, busy, queue, last_vend }) => ({ driver, status, error, path, busy, queue, last_vend }))(machine.status()) : null,
-    kiosk: k ? { ready: k.ready, reason: k.reason, message: k.message, last_seen: k.last_seen, locked: k.locked } : null,
+    kiosk: k ? { ready: k.ready, reason: k.reason, message: k.message, last_seen: k.last_seen, locked: k.locked, test: k.test ?? null } : null,
     clock_synced: k ? k.reason !== 'CLOCK' : null,
     contest: contestRef(c),
     today: today ? { ...today } : null,

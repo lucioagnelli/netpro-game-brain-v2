@@ -3,7 +3,7 @@ import { Routes, Route, Navigate, NavLink as RouterLink, useLocation } from 'rea
 import { useQueryClient } from '@tanstack/react-query';
 import { AppShell, Burger, Group, NavLink, Text, Menu, UnstyledButton, Avatar, Tooltip, Center, Loader, Badge } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
-import { IconGauge, IconTrophy, IconDeviceDesktop, IconLogout, IconKey, IconChevronDown, IconBroadcast } from '@tabler/icons-react';
+import { IconGauge, IconTrophy, IconDeviceDesktop, IconLogout, IconKey, IconChevronDown, IconBroadcast, IconServer } from '@tabler/icons-react';
 import { api, useApi } from './api.js';
 import { useLive } from './live.js';
 import Login from './pages/Login.jsx';
@@ -12,13 +12,16 @@ import Contests from './pages/Contests.jsx';
 import ContestPage from './pages/ContestPage.jsx';
 import Machine from './pages/Machine.jsx';
 import Telemetry from './pages/Telemetry.jsx';
+import System from './pages/System.jsx';
 import PasswordModal from './components/PasswordModal.jsx';
+import TestModeBanner from './components/TestModeBanner.jsx';
 
 const NAV = [
   { to: '/', label: 'Dashboard', icon: IconGauge, end: true },
   { to: '/concorsi', label: 'Concorsi', icon: IconTrophy },
   { to: '/macchina', label: 'Macchina', icon: IconDeviceDesktop },
   { to: '/monitoraggio', label: 'Monitoraggio remoto', icon: IconBroadcast },
+  { to: '/sistema', label: 'Sistema', icon: IconServer },
 ];
 
 export default function App() {
@@ -129,12 +132,14 @@ function Shell({ user }) {
       </AppShell.Navbar>
 
       <AppShell.Main>
+        <TestModeBanner />
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/concorsi" element={<Contests />} />
           <Route path="/concorsi/:id/*" element={<ContestPage />} />
           <Route path="/macchina" element={<Machine />} />
           <Route path="/monitoraggio" element={<Telemetry />} />
+          <Route path="/sistema" element={<System />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </AppShell.Main>
