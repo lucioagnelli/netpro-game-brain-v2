@@ -3,6 +3,7 @@
 
 export function createLiveHub() {
   const clients = new Set();
+  const listeners = new Set();
 
   function handler(req, res) {
     res.writeHead(200, {
@@ -23,6 +24,13 @@ export function createLiveHub() {
   function emit(type, data = {}) {
     const msg = `data: ${JSON.stringify({ type, ...data, at: Date.now() })}\n\n`;
     for (const res of clients) res.write(msg);
+    for (const fn of listeners) fn(type, data);
+  }
+
+  /** Ascolto delle modifiche lato server (es. invio al monitoraggio remoto). */
+  function subscribe(fn) {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
   }
 
   function close() {
@@ -30,5 +38,5 @@ export function createLiveHub() {
     clients.clear();
   }
 
-  return { handler, emit, close, get size() { return clients.size; } };
+  return { handler, emit, close, subscribe, get size() { return clients.size; } };
 }

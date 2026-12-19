@@ -42,6 +42,9 @@ Gira su un Raspberry Pi collegato a **una** macchina; i concorsi si susseguono s
   gestionale per ogni concorso, inserimento del codice con tasti grandi, attesa dell'esito,
   "Hai vinto" (con il nome del premio nella modalità a premi diversi) ed erogazione, "Non hai vinto,
   ritenta", errore di erogazione con rinvio al personale. Blocco di 60 s dopo 5 codici non validi.
+- **Monitoraggio remoto** (MQTT): stato periodico, statistiche dei concorsi, tutte le giocate e il
+  registro operazioni inviati al server di monitoraggio (progetto `netpro-game-brain-monitor`);
+  se la rete manca, giocate ed eventi partono appena torna. Protocollo: [docs/MQTT.md](docs/MQTT.md).
 - **Tempo reale**: dashboard, giocate e statistiche si aggiornano da sole (Server-Sent Events).
 - **Accesso con utente e password** e registro di tutte le operazioni.
 

@@ -18,6 +18,7 @@ import * as stats from './services/stats.js';
 import * as refill from './services/refill.js';
 import * as prizes from './services/prizes.js';
 import * as kiosk from './services/kiosk.js';
+import { getTelemetryConfig, saveTelemetryConfig, resetSync } from './telemetry/publisher.js';
 import { listSerialPorts } from './machine/transports.js';
 
 const STATUS_IT = { draft: 'Bozza', scheduled: 'Programmato', running: 'In corso', ended: 'Concluso' };
@@ -42,6 +43,7 @@ export function createApp({
   machine: ctl = null,
   clockOk = () => true,
   kioskGuard = kiosk.createKioskGuard(),
+  telemetry = null,
 }) {
   const app = express();
   const live = createLiveHub();
@@ -103,6 +105,8 @@ export function createApp({
   const kioskSeen = { at: null };
   const isLocal = (req) => /^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress ?? '');
   const kioskStateNow = () => kiosk.kioskState(db, now(), { machine: ctl?.status() ?? null, clockOk: clockOk() });
+  // Per il monitoraggio remoto: stato del touchscreen con l'ultimo contatto dello schermo.
+  app.locals.kioskInfo = () => ({ ...kioskStateNow(), last_seen: kioskSeen.at, locked: kioskGuard.lockedSeconds() });
   api.use('/kiosk', (req, res, next) => {
     if (isLocal(req) || req.session?.user) return next();
     res.status(403).json({ error: 'Il touchscreen funziona solo sul Raspberry, oppure dopo aver fatto l\'accesso al gestionale', code: 'KIOSK_FORBIDDEN' });
@@ -169,6 +173,21 @@ export function createApp({
   });
 
   api.get('/dashboard', (req, res) => res.json(stats.dashboard(db, now())));
+
+  // ---------- Monitoraggio remoto (MQTT) ----------
+  const tele = () => app.locals.telemetry ?? telemetry;
+  api.get('/telemetry', (req, res) => res.json({ config: getTelemetryConfig(db), status: tele()?.info() ?? null }));
+  api.put('/telemetry', async (req, res) => {
+    const config = saveTelemetryConfig(db, req.body, actor(req), now());
+    await tele()?.restart();
+    changed('telemetry');
+    res.json({ config, status: tele()?.info() ?? null });
+  });
+  api.post('/telemetry/resync', (req, res) => {
+    resetSync(db, actor(req), now());
+    tele()?.sync();
+    res.json({ ok: true });
+  });
 
   // ---------- Touchscreen: stato e comandi dal gestionale ----------
   api.get('/touchscreen', (req, res) => res.json({ ...kioskStateNow(), last_seen: kioskSeen.at, locked: kioskGuard.lockedSeconds() }));

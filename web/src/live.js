@@ -42,6 +42,11 @@ export function useLive(enabled) {
         machineBus.dispatchEvent(new CustomEvent(msg.type, { detail: msg }));
         return;
       }
+      if (msg.type === 'telemetry') {
+        pending.add(JSON.stringify(['telemetry']));
+        if (!timer) timer = setTimeout(flush, 250);
+        return;
+      }
       pending.add(JSON.stringify(['dashboard']));
       if (msg.type === 'machine') {
         // La capienza della macchina cambia le previsioni di refill di tutti i concorsi.
