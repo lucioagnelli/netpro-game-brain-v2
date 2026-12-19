@@ -5,6 +5,7 @@ import { getPlan } from './services/plan.js';
 import { contestStats } from './services/stats.js';
 import { listBatches } from './services/codes.js';
 import { getRefill } from './services/refill.js';
+import { getPrizes } from './services/prizes.js';
 import { getMachine } from './services/machine.js';
 import { REASONS } from './services/plays.js';
 
@@ -32,6 +33,7 @@ export function contestReportPdf(db, contestId, now, out) {
   const batches = listBatches(db, contest.id);
   const refill = getRefill(db, contest.id, now);
   const machine = getMachine(db);
+  const prizeInfo = getPrizes(db, contest.id, now);
 
   const doc = new PDFDocument({ size: 'A4', margins: { top: 50, bottom: 55, left: 42, right: 42 }, bufferPages: true, info: { Title: t(`Riepilogo concorso ${contest.code}`), Author: 'NetworkPro Game Brain' } });
   doc.pipe(out);
@@ -222,6 +224,30 @@ export function contestReportPdf(db, contestId, now, out) {
     );
   }
 
+  // ---------- Premi ----------
+  if (contest.prize_mode === 'multi') {
+    section('Premi', 'Premi diversi per pista: ogni pista contiene un solo tipo di premio.');
+    const byPrize = new Map(plan.prizes.map((p) => [p.id, p]));
+    table(
+      [
+        { label: 'Premio', width: 3 },
+        { label: 'Pezzi', width: 1, align: 'right' },
+        { label: 'Piste', width: 3.4 },
+        { label: 'Capienza', width: 1.2, align: 'right' },
+        { label: 'Vinti', width: 1, align: 'right' },
+        { label: 'Residui', width: 1.1, align: 'right' },
+      ],
+      prizeInfo.prizes.map((p) => {
+        const s = byPrize.get(p.id);
+        return [p.name, num(p.quantity), p.slot_codes.join(', ') || '-', num(p.capacity), num(s?.won ?? 0), num(plan.generated ? (s?.remaining ?? 0) : p.quantity)];
+      }),
+      { fontSize: 8, empty: 'Nessun premio definito.' },
+    );
+  } else {
+    section('Premi');
+    kv([['Modalità', 'Premio unico (contenitore a sorpresa), erogabile da tutte le piste attive']]);
+  }
+
   // ---------- Piano ----------
   section('Piano vincite', 'Sistema ora, minuto e secondo vincente: vince la prima giocata effettuata dopo il momento vincente.');
   if (plan.generated) {
@@ -323,26 +349,39 @@ export function contestReportPdf(db, contestId, now, out) {
   );
 
   // ---------- Refill ----------
+  const multi = contest.prize_mode === 'multi';
   const rule = contest.refill_mode === 'empty' ? 'a macchina vuota' : `quando restano ${contest.refill_threshold} pezzi ${contest.refill_unit === 'slot' ? `per pista (${refill.threshold_pieces} nella macchina)` : 'nella macchina'}`;
   section('Refill della macchina', refill.basis === 'plan' ? 'Previsione calcolata sui momenti vincenti del piano.' : 'Stima: piano non ancora generato.');
   kv([
     ['Regola di refill', rule],
-    ['Capienza macchina', `${num(refill.machine.capacity)} pezzi`],
+    [multi ? 'Capienza piste dei premi' : 'Capienza macchina', `${num(refill.machine.capacity)} pezzi`],
     [refill.tracked ? 'Scorta attuale' : 'Scorta stimata', `${num(refill.stock)} pezzi`],
     ['Refill previsti', `${num(refill.refill_count)} (${num(refill.refill_pieces)} pezzi)`],
   ]);
   for (const w of refill.warnings) {
     doc.font('Helvetica').fontSize(8.5).fillColor(C.warn).text(t(`! ${w}`), L, doc.y, { width: W });
   }
+  const initial = multi
+    ? refill.groups.filter((g) => g.initial_load).map((g) => ['0', `Carico iniziale ${g.prize.name}`, `prima del ${date(g.initial_load.before)}`, '-', '0', num(g.initial_load.quantity)])
+    : refill.initial_load
+      ? [['0', 'Carico iniziale', `prima del ${date(refill.initial_load.before)}`, '-', '0', num(refill.initial_load.quantity)]]
+      : [];
   const visits = [
-    ...(refill.initial_load ? [['0', 'Carico iniziale', `prima del ${date(refill.initial_load.before)}`, '-', '0', num(refill.initial_load.quantity)]] : []),
-    ...refill.visits.map((v) => [String(v.n), v.urgent ? 'Refill urgente' : 'Refill', dateTime(v.trigger_at), v.deadline_at ? dateTime(v.deadline_at) : '-', num(v.stock_before), num(v.quantity)]),
+    ...initial,
+    ...refill.visits.map((v) => [
+      String(v.n),
+      `${v.urgent ? 'Refill urgente' : 'Refill'}${multi ? ` ${v.prize}` : ''}`,
+      dateTime(v.trigger_at),
+      v.deadline_at ? dateTime(v.deadline_at) : '-',
+      num(v.stock_before),
+      num(v.quantity),
+    ]),
   ];
   doc.moveDown(0.3);
   table(
     [
       { label: '#', width: 0.5 },
-      { label: 'Intervento', width: 2 },
+      { label: 'Intervento', width: multi ? 3.2 : 2 },
       { label: 'Quando', width: 2.2 },
       { label: 'Entro', width: 2.2 },
       { label: 'Scorta', width: 1.2, align: 'right' },
@@ -355,8 +394,8 @@ export function contestReportPdf(db, contestId, now, out) {
     subheading('Carichi registrati');
     const KIND = { load: 'Carico iniziale', refill: 'Refill', adjust: 'Rettifica' };
     table(
-      [{ label: 'Data', width: 2 }, { label: 'Tipo', width: 2 }, { label: 'Pezzi', width: 1, align: 'right' }, { label: 'Nota', width: 4 }, { label: 'Operatore', width: 1.5 }],
-      refill.loads.slice().reverse().map((l) => [dateTime(l.at), KIND[l.kind], l.quantity > 0 ? `+${l.quantity}` : String(l.quantity), l.note, l.actor]),
+      [{ label: 'Data', width: 2 }, { label: 'Tipo', width: 2 }, { label: 'Premio', width: 2 }, { label: 'Pezzi', width: 1, align: 'right' }, { label: 'Nota', width: 3 }, { label: 'Operatore', width: 1.5 }],
+      refill.loads.slice().reverse().map((l) => [dateTime(l.at), KIND[l.kind], l.prize ?? '-', l.quantity > 0 ? `+${l.quantity}` : String(l.quantity), l.note, l.actor]),
       { fontSize: 8 },
     );
   }

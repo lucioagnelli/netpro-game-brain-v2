@@ -16,7 +16,7 @@ export const REASONS = {
  */
 function dueMoment(db, contest, now) {
   const sameDay = contest.rollover === 'same_day' ? 'AND substr(win_at, 1, 10) = :today' : '';
-  const sql = `SELECT id, win_at FROM winning_moments
+  const sql = `SELECT id, win_at, prize_id FROM winning_moments
       WHERE contest_id = :id AND play_id IS NULL AND win_at <= :now ${sameDay}
       ORDER BY win_at, id LIMIT 1`;
   return db.prepare(sql).get(pick(sql, { id: contest.id, now, today: dayOf(now) }));
@@ -58,7 +58,16 @@ export function play(db, { code, source = 'api' }, now) {
     );
     db.prepare("UPDATE codes SET status = 'used', used_at = ?, play_id = ? WHERE id = ?").run(now, playId, k.id);
     if (moment) db.prepare('UPDATE winning_moments SET play_id = ?, assigned_at = ? WHERE id = ?').run(playId, now, moment.id);
-    return { playId, contestId: contest.id, result, momentId: moment?.id ?? null, winAt: moment?.win_at ?? null };
+    const prize = moment?.prize_id ? db.prepare('SELECT id, name FROM prizes WHERE id = ?').get(moment.prize_id) : null;
+    return {
+      playId,
+      contestId: contest.id,
+      result,
+      momentId: moment?.id ?? null,
+      winAt: moment?.win_at ?? null,
+      prizeMode: contest.prize_mode,
+      prize: prize ? { id: prize.id, name: prize.name } : null,
+    };
   });
 }
 
@@ -103,7 +112,8 @@ export function listPlays(db, contestId, { page = 1, pageSize = 50, result = '',
   const total = db.prepare(countSql).get(pick(countSql, params)).n;
   const size = Math.min(Math.max(Number(pageSize) || 50, 10), 500);
   const p = Math.max(Number(page) || 1, 1);
-  const sql = `SELECT p.*, m.win_at FROM plays p LEFT JOIN winning_moments m ON m.id = p.moment_id
+  const sql = `SELECT p.*, m.win_at, z.name AS prize FROM plays p LEFT JOIN winning_moments m ON m.id = p.moment_id
+      LEFT JOIN prizes z ON z.id = m.prize_id
       WHERE ${where.join(' AND ')}
       ORDER BY p.id DESC LIMIT :limit OFFSET :offset`;
   const rows = db.prepare(sql).all(pick(sql, { ...params, limit: size, offset: (p - 1) * size }));
@@ -112,7 +122,10 @@ export function listPlays(db, contestId, { page = 1, pageSize = 50, result = '',
 
 export function exportPlays(db, contestId) {
   return db
-    .prepare('SELECT p.*, m.win_at FROM plays p LEFT JOIN winning_moments m ON m.id = p.moment_id WHERE p.contest_id = ? ORDER BY p.id')
+    .prepare(
+      `SELECT p.*, m.win_at, z.name AS prize FROM plays p LEFT JOIN winning_moments m ON m.id = p.moment_id
+         LEFT JOIN prizes z ON z.id = m.prize_id WHERE p.contest_id = ? ORDER BY p.id`,
+    )
     .all(Number(contestId));
 }
 

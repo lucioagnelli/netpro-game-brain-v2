@@ -27,7 +27,7 @@ export function useLive(enabled) {
 
   useEffect(() => {
     if (!enabled) return undefined;
-    const es = new EventSource('/api/live');
+    let es = null;
     let timer = null;
     const pending = new Set();
     // Raggruppa le modifiche ravvicinate (es. molte giocate al secondo) in un solo aggiornamento.
@@ -36,9 +36,7 @@ export function useLive(enabled) {
       for (const k of pending) qc.invalidateQueries({ queryKey: JSON.parse(k) });
       pending.clear();
     };
-    es.onopen = () => setConnected(true);
-    es.onerror = () => setConnected(false);
-    es.onmessage = (ev) => {
+    const onMessage = (ev) => {
       const msg = JSON.parse(ev.data);
       if (msg.type?.startsWith('machine-')) {
         machineBus.dispatchEvent(new CustomEvent(msg.type, { detail: msg }));
@@ -55,10 +53,34 @@ export function useLive(enabled) {
       }
       if (!timer) timer = setTimeout(flush, 250);
     };
-    return () => {
-      es.close();
-      if (timer) clearTimeout(timer);
+    const open = () => {
+      if (es) return;
+      es = new EventSource('/api/live');
+      es.onopen = () => setConnected(true);
+      es.onerror = () => setConnected(false);
+      es.onmessage = onMessage;
+    };
+    const close = () => {
+      es?.close();
+      es = null;
       setConnected(false);
+    };
+    // Il browser conserva le pagine lasciate (cache avanti/indietro) con le connessioni ancora aperte:
+    // dopo 6 connessioni verso lo stesso server le nuove richieste restano bloccate. Si chiude la
+    // connessione quando la pagina viene lasciata e si riapre (ricaricando i dati) quando torna visibile.
+    const onHide = () => close();
+    const onShow = (e) => {
+      open();
+      if (e.persisted) qc.invalidateQueries();
+    };
+    window.addEventListener('pagehide', onHide);
+    window.addEventListener('pageshow', onShow);
+    open();
+    return () => {
+      window.removeEventListener('pagehide', onHide);
+      window.removeEventListener('pageshow', onShow);
+      close();
+      if (timer) clearTimeout(timer);
     };
   }, [enabled, qc]);
 

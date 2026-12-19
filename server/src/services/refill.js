@@ -4,6 +4,7 @@ import { dayOf, secToTime, dateRange } from '../time.js';
 import { getContest } from './contests.js';
 import { getMachine } from './machine.js';
 import { getPlan } from './plan.js';
+import { getPrizes } from './prizes.js';
 
 export const KINDS = { load: 'Carico iniziale', refill: 'Refill', adjust: 'Rettifica' };
 
@@ -64,70 +65,78 @@ export function simulateRefills({ events, stock, capacity, threshold, startAt })
   return { visits, days, shortage, finalStock: s };
 }
 
-function demandEvents(db, contest, now) {
+/**
+ * Istanti futuri di erogazione: dal piano (momenti non ancora vinti, con il loro premio) oppure,
+ * se il piano non è generato, una stima con i premi del giorno distribuiti nell'orario di apertura.
+ */
+function demandEvents(db, contest, now, prizes) {
   const plan = getPlan(db, contest.id, now);
   if (plan.generated) {
     const sameDay = contest.rollover === 'same_day';
     const rows = db
-      .prepare('SELECT win_at FROM winning_moments WHERE contest_id = ? AND play_id IS NULL ORDER BY win_at, id')
+      .prepare('SELECT win_at, prize_id FROM winning_moments WHERE contest_id = ? AND play_id IS NULL ORDER BY win_at, id')
       .all(contest.id)
-      .map((r) => r.win_at)
-      .filter((t) => !(sameDay && dayOf(t) < dayOf(now)));
-    // I momenti già scaduti verranno vinti dalla prossima giocata: contano come erogazioni immediate.
-    return { basis: 'plan', events: rows.map((t) => (t < now ? now : t)), plan };
+      .filter((r) => !(sameDay && dayOf(r.win_at) < dayOf(now)))
+      // I momenti già scaduti verranno vinti dalla prossima giocata: contano come erogazioni immediate.
+      .map((r) => ({ at: r.win_at < now ? now : r.win_at, prize_id: r.prize_id }));
+    return { basis: 'plan', events: rows, plan };
   }
-  // Piano non ancora generato: premi del giorno distribuiti in modo uniforme nell'orario di apertura.
-  const events = [];
+  const times = [];
   for (const d of plan.days) {
-    for (let i = 0; i < d.prizes; i++) {
-      events.push(`${d.date} ${secToTime(d.from + Math.floor(((i + 0.5) * d.available) / d.prizes))}`);
-    }
+    for (let i = 0; i < d.prizes; i++) times.push(`${d.date} ${secToTime(d.from + Math.floor(((i + 0.5) * d.available) / d.prizes))}`);
   }
-  return { basis: 'estimate', events, plan };
+  // Stima del premio di ogni istante: ogni premio distribuito in modo regolare sulla sequenza.
+  const prizeAt = new Array(times.length).fill(null);
+  if (contest.prize_mode === 'multi' && times.length) {
+    const keys = [];
+    for (const p of prizes) for (let k = 0; k < p.quantity; k++) keys.push({ key: (k + 0.5) / p.quantity, id: p.id });
+    keys.sort((x, y) => x.key - y.key).forEach((k, i) => i < prizeAt.length && (prizeAt[i] = k.id));
+  }
+  return { basis: 'estimate', events: times.map((at, i) => ({ at, prize_id: prizeAt[i] })), plan };
 }
 
-export function getRefill(db, contestId, now) {
-  const contest = getContest(db, contestId, now);
-  const machine = getMachine(db);
-  const capacity = machine.summary.capacity;
-  const slots = machine.summary.enabled;
-  const loads = db.prepare('SELECT * FROM stock_loads WHERE contest_id = ? ORDER BY at, id').all(contest.id);
+/**
+ * Previsione per un gruppo di piste (tutta la macchina con il premio unico, oppure le piste di un premio).
+ * Restituisce scorta, visite di refill, andamento giornaliero e avvisi.
+ */
+function forecastGroup(db, contest, now, { capacity, slots, events, loadsSql, loadsArgs, dispensedSql, dispensedArgs, total, unitLabel }) {
+  const loads = db.prepare(loadsSql).all(...loadsArgs);
   const loaded = loads.reduce((a, l) => a + l.quantity, 0);
-  // Premi usciti dalla macchina. Per la scorta contano solo quelli dopo la prima registrazione di carico:
+  // Per la scorta contano solo i premi usciti dopo la prima registrazione di carico:
   // chi inizia a registrare a concorso avviato inserisce come primo carico i pezzi presenti in quel momento.
   const since = loads[0]?.at ?? '';
-  const dispensedSql = "SELECT COUNT(*) AS n FROM plays WHERE contest_id = ? AND result = 'win' AND COALESCE(delivery, '') != 'failed' AND played_at >= ?";
-  const dispensed = db.prepare(dispensedSql).get(contest.id, '').n;
-  const dispensedSinceLoad = db.prepare(dispensedSql).get(contest.id, since).n;
-  const { basis, events, plan } = demandEvents(db, contest, now);
+  const dispensed = db.prepare(dispensedSql).get(...dispensedArgs, '').n;
+  const dispensedSinceLoad = db.prepare(dispensedSql).get(...dispensedArgs, since).n;
 
   const thresholdPieces =
     contest.refill_mode === 'empty' ? 0 : contest.refill_unit === 'slot' ? contest.refill_threshold * slots : contest.refill_threshold;
   const warnings = [];
-  if (capacity <= 0) warnings.push('La macchina non ha piste attive con capienza: configurala nella pagina Macchina.');
+  if (capacity <= 0) warnings.push(`${unitLabel}: nessuna pista attiva con capienza.`);
   if (thresholdPieces >= capacity && capacity > 0) {
-    warnings.push(`La soglia (${thresholdPieces} pezzi) non è inferiore alla capienza della macchina (${capacity}): ogni erogazione richiederebbe un refill.`);
+    warnings.push(`${unitLabel}: la soglia (${thresholdPieces} pezzi) non è inferiore alla capienza (${capacity}), ogni erogazione richiederebbe un refill.`);
   }
 
   const tracked = loads.length > 0;
   const started = contest.start_date <= dayOf(now);
   let stock;
   let initialLoad = null;
+  let assumedFull = false;
   if (tracked) {
     stock = loaded - dispensedSinceLoad;
-    if (stock < 0) warnings.push(`La scorta calcolata è negativa (${stock}): registra una rettifica con il conteggio reale dei pezzi.`);
+    if (stock < 0) warnings.push(`${unitLabel}: la scorta calcolata è negativa (${stock}), registra una rettifica con il conteggio reale dei pezzi.`);
   } else if (dispensed === 0 && !started) {
     // Concorso non iniziato: il primo intervento è il carico iniziale.
     initialLoad = { quantity: Math.min(capacity, events.length), before: contest.start_date };
     stock = initialLoad.quantity;
   } else {
-    stock = Math.min(capacity, contest.total_prizes) - dispensed;
-    warnings.push('Nessun carico registrato: si assume che la macchina sia stata riempita all\'inizio del concorso. Registra i carichi per una previsione precisa.');
+    stock = Math.min(capacity, total) - dispensed;
+    assumedFull = true;
   }
 
   const effectiveThreshold = capacity > 0 ? Math.min(thresholdPieces, capacity - 1) : 0;
-  const sim = simulateRefills({ events, stock, capacity, threshold: effectiveThreshold, startAt: started ? now : `${contest.start_date} 00:00:00` });
-  if (sim.shortage > 0) warnings.push(`${sim.shortage} premi non potrebbero essere erogati per mancanza di scorta.`);
+  const times = events.map((e) => e.at);
+  const sim = simulateRefills({ events: times, stock, capacity, threshold: effectiveThreshold, startAt: started ? now : `${contest.start_date} 00:00:00` });
+  if (sim.shortage > 0) warnings.push(`${unitLabel}: ${sim.shortage} premi non potrebbero essere erogati per mancanza di scorta.`);
 
   const today = dayOf(now);
   let running = Math.max(0, stock);
@@ -137,14 +146,12 @@ export function getRefill(db, contestId, now) {
     return { date, dispensed: d.dispensed, refilled: d.refilled, visits: d.visits, stock_end: running };
   });
 
-  const total = contest.total_prizes;
   return {
-    settings: { refill_mode: contest.refill_mode, refill_threshold: contest.refill_threshold, refill_unit: contest.refill_unit },
-    machine: { capacity, slots, name: machine.name },
-    basis,
-    plan_generated: plan.generated,
-    tracked,
+    capacity,
+    slots,
     threshold_pieces: thresholdPieces,
+    tracked,
+    assumed_full: assumedFull,
     stock: Math.max(0, stock),
     loaded,
     dispensed,
@@ -159,7 +166,106 @@ export function getRefill(db, contestId, now) {
     suggested_load: Math.max(0, Math.min(capacity - Math.max(0, stock), events.length - Math.max(0, stock))),
     timeline,
     warnings,
-    loads: loads.slice().reverse(),
+  };
+}
+
+const UNTRACKED = (what) => `Nessun carico registrato: si assume che ${what} all'inizio del concorso. Registra i carichi per una previsione precisa.`;
+
+const WIN_SQL = "SELECT COUNT(*) AS n FROM plays p WHERE p.contest_id = ? AND p.result = 'win' AND COALESCE(p.delivery, '') != 'failed' AND p.played_at >= ?";
+const WIN_PRIZE_SQL = `SELECT COUNT(*) AS n FROM plays p JOIN winning_moments m ON m.id = p.moment_id
+   WHERE p.contest_id = ? AND m.prize_id = ? AND p.result = 'win' AND COALESCE(p.delivery, '') != 'failed' AND p.played_at >= ?`;
+
+export function getRefill(db, contestId, now) {
+  const contest = getContest(db, contestId, now);
+  const machine = getMachine(db);
+  const prizeInfo = getPrizes(db, contest.id, now);
+  const { basis, events, plan } = demandEvents(db, contest, now, prizeInfo.prizes);
+  const allLoads = db
+    .prepare('SELECT l.*, z.name AS prize FROM stock_loads l LEFT JOIN prizes z ON z.id = l.prize_id WHERE l.contest_id = ? ORDER BY l.at, l.id')
+    .all(contest.id);
+  const common = {
+    settings: { refill_mode: contest.refill_mode, refill_threshold: contest.refill_threshold, refill_unit: contest.refill_unit },
+    prize_mode: contest.prize_mode,
+    basis,
+    plan_generated: plan.generated,
+    loads: allLoads.slice().reverse(),
+  };
+
+  if (contest.prize_mode !== 'multi') {
+    const g = forecastGroup(db, contest, now, {
+      capacity: machine.summary.capacity,
+      slots: machine.summary.enabled,
+      events,
+      loadsSql: 'SELECT * FROM stock_loads WHERE contest_id = ? ORDER BY at, id',
+      loadsArgs: [contest.id],
+      dispensedSql: WIN_SQL,
+      dispensedArgs: [contest.id],
+      total: contest.total_prizes,
+      unitLabel: 'Macchina',
+    });
+    if (g.assumed_full) g.warnings.push(UNTRACKED('la macchina sia stata riempita'));
+    return { ...common, ...g, machine: { capacity: g.capacity, slots: g.slots, name: machine.name }, groups: [] };
+  }
+
+  // Premi diversi per pista: una previsione per premio, poi il riepilogo complessivo.
+  const groups = prizeInfo.prizes.map((p) => ({
+    prize: { id: p.id, name: p.name, color: p.color, quantity: p.quantity, slot_codes: p.slot_codes },
+    ...forecastGroup(db, contest, now, {
+      capacity: p.capacity,
+      slots: p.enabled_slots,
+      events: events.filter((e) => e.prize_id === p.id),
+      loadsSql: 'SELECT * FROM stock_loads WHERE contest_id = ? AND prize_id = ? ORDER BY at, id',
+      loadsArgs: [contest.id, p.id],
+      dispensedSql: WIN_PRIZE_SQL,
+      dispensedArgs: [contest.id, p.id],
+      total: p.quantity,
+      unitLabel: p.name,
+    }),
+  }));
+  const sum = (k) => groups.reduce((a, g) => a + (g[k] ?? 0), 0);
+  const visits = groups
+    .flatMap((g) => g.visits.map((v) => ({ ...v, prize: g.prize.name, prize_id: g.prize.id, color: g.prize.color })))
+    .sort((a, b) => a.trigger_at.localeCompare(b.trigger_at) || a.prize.localeCompare(b.prize))
+    .map((v, i) => ({ ...v, n: i + 1 }));
+  const byDate = new Map();
+  for (const g of groups) {
+    for (const d of g.timeline) {
+      const t = byDate.get(d.date) ?? { date: d.date, dispensed: 0, refilled: 0, visits: 0, stock_end: 0 };
+      t.dispensed += d.dispensed;
+      t.refilled += d.refilled;
+      t.visits += d.visits;
+      t.stock_end += d.stock_end;
+      byDate.set(d.date, t);
+    }
+  }
+  const initial = groups.filter((g) => g.initial_load);
+  const capacity = sum('capacity');
+  return {
+    ...common,
+    machine: { capacity, slots: sum('slots'), name: machine.name },
+    threshold_pieces: sum('threshold_pieces'),
+    tracked: groups.some((g) => g.tracked),
+    stock: sum('stock'),
+    loaded: sum('loaded'),
+    dispensed: sum('dispensed'),
+    dispensed_since_load: sum('dispensed_since_load'),
+    to_dispense: sum('to_dispense'),
+    initial_load: initial.length ? { quantity: initial.reduce((a, g) => a + g.initial_load.quantity, 0), before: contest.start_date } : null,
+    visits,
+    refill_count: visits.length,
+    refill_pieces: visits.reduce((a, v) => a + v.quantity, 0),
+    min_refills: null,
+    next_visit: visits[0] ?? null,
+    suggested_load: sum('suggested_load'),
+    timeline: [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)),
+    warnings: [
+      ...prizeInfo.problems,
+      ...groups.flatMap((g) => g.warnings),
+      ...(groups.some((g) => g.assumed_full)
+        ? [UNTRACKED(`le piste di ${groups.filter((g) => g.assumed_full).map((g) => g.prize.name).join(', ')} siano state riempite`)]
+        : []),
+    ],
+    groups,
   };
 }
 
@@ -192,14 +298,31 @@ export function addStockLoad(db, contestId, input, actor, now) {
   if (quantity === 0) throw new AppError('La quantità non può essere 0');
   if (kind !== 'adjust' && quantity < 0) throw new AppError('Per togliere pezzi usa una rettifica');
   const current = getRefill(db, contest.id, now);
-  const after = (current.tracked ? current.stock : 0) + quantity;
-  if (after > current.machine.capacity) {
-    throw new AppError(`Dopo il carico la macchina avrebbe ${after} pezzi, oltre la capienza di ${current.machine.capacity}`);
+  let prizeId = null;
+  let group = current;
+  let label = 'la macchina';
+  if (contest.prize_mode === 'multi') {
+    group = current.groups.find((g) => g.prize.id === Number(input.prize_id));
+    if (!group) throw new AppError('Indicare il premio caricato');
+    prizeId = group.prize.id;
+    label = `le piste di "${group.prize.name}"`;
   }
+  const after = (group.tracked ? group.stock : 0) + quantity;
+  const capacity = group.capacity ?? group.machine?.capacity;
+  if (after > capacity) throw new AppError(`Dopo il carico ${label} avrebbero ${after} pezzi, oltre la capienza di ${capacity}`);
   if (after < 0) throw new AppError(`La scorta risulterebbe negativa (${after})`);
   return tx(db, () => {
-    db.prepare('INSERT INTO stock_loads (contest_id, at, kind, quantity, note, actor) VALUES (?, ?, ?, ?, ?, ?)').run(contest.id, now, kind, quantity, str(input.note, 200), actor);
-    logEvent(db, { type: 'stock.load', actor, contestId: contest.id, message: `${KINDS[kind]}: ${quantity > 0 ? '+' : ''}${quantity} pezzi (scorta ${after})` }, now);
+    db.prepare('INSERT INTO stock_loads (contest_id, at, kind, quantity, note, actor, prize_id) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+      contest.id,
+      now,
+      kind,
+      quantity,
+      str(input.note, 200),
+      actor,
+      prizeId,
+    );
+    const what = prizeId ? ` di "${group.prize.name}"` : '';
+    logEvent(db, { type: 'stock.load', actor, contestId: contest.id, message: `${KINDS[kind]}${what}: ${quantity > 0 ? '+' : ''}${quantity} pezzi (scorta ${after})` }, now);
     return getRefill(db, contest.id, now);
   });
 }

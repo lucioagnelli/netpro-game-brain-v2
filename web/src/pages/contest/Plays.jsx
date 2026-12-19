@@ -7,6 +7,7 @@ import { Section, MapBadge, Pager } from '../../components/ui.jsx';
 import { fmtDateTime, RESULT, DELIVERY, REJECT_REASON } from '../../format.js';
 
 export default function Plays({ contest }) {
+  const multi = contest.prize_mode === 'multi';
   const id = String(contest.id);
   const [result, setResult] = useState('');
   const [date, setDate] = useState(null);
@@ -63,6 +64,7 @@ export default function Plays({ contest }) {
                 <Table.Th>Data e ora</Table.Th>
                 <Table.Th>Codice</Table.Th>
                 <Table.Th>Esito</Table.Th>
+                {multi && <Table.Th>Premio</Table.Th>}
                 <Table.Th>Momento vincente</Table.Th>
                 <Table.Th>Consegna</Table.Th>
                 <Table.Th>Origine</Table.Th>
@@ -72,7 +74,7 @@ export default function Plays({ contest }) {
             <Table.Tbody>
               {data?.rows.length === 0 && (
                 <Table.Tr>
-                  <Table.Td colSpan={8}>
+                  <Table.Td colSpan={multi ? 9 : 8}>
                     <Text c="dimmed" ta="center" py="md">
                       Nessuna giocata.
                     </Text>
@@ -92,6 +94,7 @@ export default function Plays({ contest }) {
                       </Text>
                     )}
                   </Table.Td>
+                  {multi && <Table.Td>{p.prize ?? ''}</Table.Td>}
                   <Table.Td className="mono">{p.win_at ? fmtDateTime(p.win_at) : ''}</Table.Td>
                   <Table.Td>
                     {p.delivery && <MapBadge map={DELIVERY} value={p.delivery} />}

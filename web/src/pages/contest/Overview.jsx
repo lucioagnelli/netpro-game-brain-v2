@@ -11,6 +11,7 @@ export default function Overview({ contest }) {
   const id = String(contest.id);
   const events = useApi(['contest', id, 'events'], `/contests/${id}/events`);
   const codes = useApi(['contest', id, 'codes'], `/contests/${id}/codes`);
+  const prizes = useApi(['contest', id, 'prizes'], `/contests/${id}/prizes`);
   const save = useAction({ method: 'PUT', path: `/contests/${id}`, invalidate: [['contest', id], ['contests']], success: 'Dati del concorso salvati' });
   const del = useAction({
     method: 'DELETE',
@@ -23,6 +24,12 @@ export default function Overview({ contest }) {
   const steps = [
     { done: true, label: 'Dati del concorso', hint: `${fmtNum(contest.total_prizes)} premi` },
     { done: true, label: 'Orari di apertura', hint: 'Verifica orari ed eccezioni', to: 'orari' },
+    {
+      done: contest.prize_mode === 'single' || (prizes.data && prizes.data.problems.length === 0),
+      label: 'Premi e piste',
+      hint: contest.prize_mode === 'single' ? 'Premio unico su tutte le piste attive' : prizes.data?.problems.length ? prizes.data.problems[0] : `${fmtNum(prizes.data?.prizes.length ?? 0)} tipi di premio`,
+      to: 'premi',
+    },
     { done: !!contest.plan_generated_at, label: 'Piano vincite', hint: contest.plan_generated_at ? `Generato il ${fmtDateTime(contest.plan_generated_at)}` : 'Da generare', to: 'piano' },
     { done: (codes.data?.summary.total ?? 0) > 0, label: 'Codici di gioco', hint: `${fmtNum(codes.data?.summary.total ?? 0)} codici generati`, to: 'codici' },
   ];

@@ -9,27 +9,27 @@ const RETRY_MS = 5000;
 const LOG_SIZE = 400;
 
 /**
- * Pista da cui erogare un premio: tra le piste attive, quella con più pezzi stimati
- * (capienza − erogazioni dall'ultimo carico/refill); a parità, quella usata meno di recente.
- * Così le piste si svuotano in modo uniforme, come ipotizza la previsione dei refill.
+ * Pista da cui erogare un premio: tra le piste attive che contengono quel premio (tutte, con il premio
+ * unico), quella con più pezzi stimati (capienza − erogazioni dall'ultimo carico/refill di quel premio);
+ * a parità, quella usata meno di recente. Così le piste dello stesso premio si svuotano in modo uniforme.
  */
-export function pickSlot(db, contestId) {
-  const since =
-    db.prepare("SELECT MAX(at) AS at FROM stock_loads WHERE contest_id = ? AND kind IN ('load', 'refill')").get(contestId)?.at ?? '';
-  return (
-    db
-      .prepare(
-        `SELECT s.*, s.capacity - COALESCE(v.n, 0) AS estimated
-           FROM machine_slots s
-           LEFT JOIN (SELECT slot_code, COUNT(*) AS n FROM plays
-                       WHERE contest_id = ? AND result = 'win' AND delivery IN ('pending', 'delivered')
-                         AND slot_code IS NOT NULL AND played_at >= ? GROUP BY slot_code) v ON v.slot_code = s.code
-          WHERE s.enabled = 1 AND s.capacity > 0
-          ORDER BY estimated DESC, s.last_vend_at IS NOT NULL, s.last_vend_at, s.row_idx, s.col_idx
-          LIMIT 1`,
-      )
-      .get(contestId, since) ?? null
-  );
+export function pickSlot(db, contestId, prizeId = null) {
+  const contest = db.prepare('SELECT id, prize_mode FROM contests WHERE id = ?').get(contestId);
+  const multi = contest?.prize_mode === 'multi' && prizeId != null;
+  const sinceSql = multi
+    ? "SELECT MAX(at) AS at FROM stock_loads WHERE contest_id = ? AND prize_id = ? AND kind IN ('load', 'refill')"
+    : "SELECT MAX(at) AS at FROM stock_loads WHERE contest_id = ? AND kind IN ('load', 'refill')";
+  const since = (multi ? db.prepare(sinceSql).get(contestId, prizeId) : db.prepare(sinceSql).get(contestId))?.at ?? '';
+  const join = multi ? 'JOIN prize_slots ps ON ps.contest_id = :contest AND ps.prize_id = :prize AND ps.row_idx = s.row_idx AND ps.col_idx = s.col_idx' : '';
+  const sql = `SELECT s.*, s.capacity - COALESCE(v.n, 0) AS estimated
+       FROM machine_slots s ${join}
+       LEFT JOIN (SELECT slot_code, COUNT(*) AS n FROM plays
+                   WHERE contest_id = :contest AND result = 'win' AND delivery IN ('pending', 'delivered')
+                     AND slot_code IS NOT NULL AND played_at >= :since GROUP BY slot_code) v ON v.slot_code = s.code
+      WHERE s.enabled = 1 AND s.capacity > 0
+      ORDER BY estimated DESC, s.last_vend_at IS NOT NULL, s.last_vend_at, s.row_idx, s.col_idx
+      LIMIT 1`;
+  return db.prepare(sql).get(multi ? { contest: contestId, prize: prizeId, since } : { contest: contestId, since }) ?? null;
 }
 
 /**
@@ -250,8 +250,9 @@ export class MachineController extends EventEmitter {
         this.emit('delivery', { playId: play.id, contestId: play.contest_id, status, slot });
         return { status, slot, note };
       };
-      const slot = pickSlot(this.db, play.contest_id);
-      if (!slot) return done('failed', null, 'Nessuna pista attiva con capienza: consegnare il premio a mano');
+      const moment = play.moment_id ? this.db.prepare('SELECT prize_id FROM winning_moments WHERE id = ?').get(play.moment_id) : null;
+      const slot = pickSlot(this.db, play.contest_id, moment?.prize_id ?? null);
+      if (!slot) return done('failed', null, 'Nessuna pista attiva con capienza per questo premio: consegnare il premio a mano');
       try {
         const r = await this.runVend(slot.code);
         this.db.prepare('UPDATE machine_slots SET last_vend_at = ? WHERE id = ?').run(this.now(), slot.id);

@@ -18,7 +18,11 @@ export default function ContestForm({ initial, onSubmit, loading, submitLabel = 
   const machine = useApi(['machine'], '/machine');
   const capacity = machine.data?.summary.capacity ?? 0;
   const prizes = Number(v.total_prizes) || 0;
-  const capacityHint = capacity
+  // Con premi diversi per pista il totale è la somma dei premi definiti nella scheda Premi.
+  const multi = v.prize_mode === 'multi';
+  const capacityHint = multi
+    ? 'Somma dei premi definiti nella scheda Premi'
+    : capacity
     ? prizes > capacity
       ? `Capienza macchina ${capacity} pezzi: servono almeno ${Math.ceil(prizes / capacity) - 1} refill`
       : `Capienza macchina ${capacity} pezzi: nessun refill necessario`
@@ -56,7 +60,7 @@ export default function ContestForm({ initial, onSubmit, loading, submitLabel = 
             disabled={locked}
             required
           />
-          <NumberInput label="Numero massimo di premi del concorso" description={capacityHint} value={v.total_prizes} onChange={set('total_prizes')} min={0} max={1000000} thousandSeparator="." decimalSeparator="," allowDecimal={false} disabled={locked} required />
+          <NumberInput label="Numero massimo di premi del concorso" description={capacityHint} value={v.total_prizes} onChange={set('total_prizes')} min={0} max={1000000} thousandSeparator="." decimalSeparator="," allowDecimal={false} disabled={locked || multi} required />
         </SimpleGrid>
         <Textarea label="Note" value={v.notes} onChange={set('notes')} autosize minRows={2} />
         <Group justify="flex-end">

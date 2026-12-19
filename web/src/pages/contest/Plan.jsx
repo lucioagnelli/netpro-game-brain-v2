@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Stack, SimpleGrid, SegmentedControl, Text, Group, Button, Alert, Table, NumberInput, Badge, Radio } from '@mantine/core';
+import { Stack, SimpleGrid, SegmentedControl, Text, Group, Button, Alert, Table, NumberInput, Badge, Radio, ColorSwatch } from '@mantine/core';
 import { DatePickerInput } from '@mantine/dates';
 import { BarChart } from '@mantine/charts';
 import { IconDice5, IconAlertTriangle, IconFileSpreadsheet, IconRotate, IconLock, IconGift, IconClockHour4, IconHourglass } from '@tabler/icons-react';
@@ -66,6 +66,8 @@ export default function Plan({ contest }) {
         <StatCard label="Vinti / in attesa" value={`${fmtNum(s.assigned)} / ${fmtNum(s.due)}`} hint={s.expired ? `${fmtNum(s.expired)} scaduti` : 'In attesa = ora passata, nessuno ha ancora giocato'} icon={IconHourglass} color="orange" />
         <StatCard label="Prossimo momento" value={s.next_at ? fmtDateTime(s.next_at).slice(0, 16) : '—'} hint={`${fmtNum(s.remaining)} premi ancora in palio`} icon={IconClockHour4} color="indigo" />
       </SimpleGrid>
+
+      {plan.prize_mode === 'multi' && <PrizeSummary plan={plan} />}
 
       {generated ? (
         <Alert color="teal" icon={<IconLock size={18} />} title="Piano vincite generato">
@@ -242,6 +244,64 @@ function Choice({ title, options, value, onChange }) {
   );
 }
 
+/** Premi diversi per pista: momenti di ogni premio, distribuiti su tutto il concorso. */
+function PrizeSummary({ plan }) {
+  return (
+    <Section
+      title="Premi"
+      description={
+        plan.generated
+          ? 'Ogni momento vincente ha il suo premio; i pezzi di ogni premio sono distribuiti in modo regolare su tutto il concorso.'
+          : 'Alla generazione ogni momento riceverà un premio, con i pezzi di ogni premio distribuiti in modo regolare su tutto il concorso.'
+      }
+    >
+      <Table verticalSpacing={4} fz="sm">
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th>Premio</Table.Th>
+            <Table.Th ta="right">Pezzi</Table.Th>
+            <Table.Th ta="right">Piste</Table.Th>
+            {plan.generated && (
+              <>
+                <Table.Th ta="right">Vinti</Table.Th>
+                <Table.Th ta="right">In attesa</Table.Th>
+                <Table.Th ta="right">In palio</Table.Th>
+                <Table.Th>Primo momento</Table.Th>
+                <Table.Th>Ultimo momento</Table.Th>
+              </>
+            )}
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {plan.prizes.map((p) => (
+            <Table.Tr key={p.id}>
+              <Table.Td>
+                <Group gap="xs" wrap="nowrap">
+                  <ColorSwatch color={`var(--mantine-color-${p.color}-6)`} size={12} />
+                  <Text fw={600} size="sm">
+                    {p.name}
+                  </Text>
+                </Group>
+              </Table.Td>
+              <Table.Td ta="right">{fmtNum(p.quantity)}</Table.Td>
+              <Table.Td ta="right">{fmtNum(p.slots)}</Table.Td>
+              {plan.generated && (
+                <>
+                  <Table.Td ta="right">{fmtNum(p.won)}</Table.Td>
+                  <Table.Td ta="right">{fmtNum(p.due)}</Table.Td>
+                  <Table.Td ta="right">{fmtNum(p.remaining)}</Table.Td>
+                  <Table.Td className="mono">{p.first_at ? fmtDateTime(p.first_at).slice(0, 16) : '—'}</Table.Td>
+                  <Table.Td className="mono">{p.last_at ? fmtDateTime(p.last_at).slice(0, 16) : '—'}</Table.Td>
+                </>
+              )}
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </Section>
+  );
+}
+
 function Moments({ contest }) {
   const id = String(contest.id);
   const [status, setStatus] = useState('');
@@ -279,6 +339,7 @@ function Moments({ contest }) {
             <Table.Tr>
               <Table.Th>N.</Table.Th>
               <Table.Th>Momento vincente</Table.Th>
+              {contest.prize_mode === 'multi' && <Table.Th>Premio</Table.Th>}
               <Table.Th>Stato</Table.Th>
               <Table.Th>Vinto il</Table.Th>
               <Table.Th>Codice</Table.Th>
@@ -290,6 +351,7 @@ function Moments({ contest }) {
               <Table.Tr key={m.id}>
                 <Table.Td c="dimmed">{m.id}</Table.Td>
                 <Table.Td className="mono">{fmtDateTime(m.win_at)}</Table.Td>
+                {contest.prize_mode === 'multi' && <Table.Td>{m.prize}</Table.Td>}
                 <Table.Td>
                   <MapBadge map={MOMENT} value={m.status} />
                 </Table.Td>

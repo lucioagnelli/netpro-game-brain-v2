@@ -3,6 +3,7 @@ import { tx, logEvent, pick } from '../db.js';
 import { AppError, toInt } from '../errors.js';
 import { dateRange, isoWeekday, timeToSec, secToTime, dayOf } from '../time.js';
 import { getContest, getSchedule } from './contests.js';
+import { getPrizes } from './prizes.js';
 
 // Margine fra "adesso" e il primo momento generabile per oggi: evita momenti già scaduti.
 const NOW_MARGIN_SEC = 60;
@@ -89,6 +90,20 @@ export function drawSeconds(n, from, to, method, randomInt = crypto.randomInt) {
   return out;
 }
 
+/**
+ * Sequenza dei premi da assegnare ai momenti vincenti (già ordinati nel tempo), con ogni tipo di
+ * premio distribuito in modo regolare su tutto il concorso: il k-esimo pezzo di un premio con
+ * quantità q cade in una posizione casuale della fascia [k/q, (k+1)/q) della sequenza.
+ * Così un premio raro non si concentra in pochi giorni e le sue piste si svuotano insieme alle altre.
+ */
+export function interleavePrizes(prizes, randomInt = crypto.randomInt) {
+  const keys = [];
+  for (const p of prizes) {
+    for (let k = 0; k < p.quantity; k++) keys.push({ key: (k + randomInt(1_000_000) / 1_000_000) / p.quantity, id: p.id });
+  }
+  return keys.sort((a, b) => a.key - b.key).map((x) => x.id);
+}
+
 function loadContext(db, contestId, now) {
   const contest = getContest(db, contestId, now);
   const schedule = getSchedule(db, contest.id);
@@ -134,7 +149,8 @@ export function getPlan(db, contestId, now) {
       .map((r) => [r.date, r]),
   );
   const alloc = generated ? days.map((d) => byDay.get(d.date)?.moments ?? 0) : proposedAllocation(db, contest, days);
-  const problems = generated ? [] : validateAllocation(contest, days, alloc);
+  const prizeInfo = getPrizes(db, contest.id, now);
+  const problems = generated ? [] : [...prizeInfo.problems, ...validateAllocation(contest, days, alloc)];
   const rows = days.map((d, i) => {
     const m = byDay.get(d.date);
     const assigned = m?.assigned ?? 0;
@@ -154,6 +170,8 @@ export function getPlan(db, contestId, now) {
     generated_at: contest.plan_generated_at,
     days: rows,
     problems,
+    prize_mode: contest.prize_mode,
+    prizes: prizePlanSummary(db, contest, now, prizeInfo),
     summary: {
       total_prizes: contest.total_prizes,
       allocated: alloc.reduce((a, n) => a + n, 0),
@@ -167,6 +185,25 @@ export function getPlan(db, contestId, now) {
       next_at: totals.next_at,
     },
   };
+}
+
+/** Riepilogo per tipo di premio: momenti, vinti, in attesa, primo e ultimo momento. */
+function prizePlanSummary(db, contest, now, prizeInfo) {
+  if (contest.prize_mode !== 'multi') return [];
+  const stats = new Map(
+    db
+      .prepare(
+        `SELECT prize_id, COUNT(*) AS moments, SUM(play_id IS NOT NULL) AS won, SUM(play_id IS NULL AND win_at <= ?) AS due,
+                MIN(win_at) AS first_at, MAX(win_at) AS last_at
+           FROM winning_moments WHERE contest_id = ? GROUP BY prize_id`,
+      )
+      .all(now, contest.id)
+      .map((r) => [r.prize_id, r]),
+  );
+  return prizeInfo.prizes.map((p) => {
+    const s = stats.get(p.id) ?? { moments: 0, won: 0, due: 0, first_at: null, last_at: null };
+    return { id: p.id, name: p.name, color: p.color, quantity: p.quantity, slots: p.enabled_slots, capacity: p.capacity, ...s, remaining: s.moments - s.won };
+  });
 }
 
 const MODES = ['hours', 'equal', 'manual'];
@@ -202,14 +239,17 @@ export function generatePlan(db, contestId, actor, now, randomInt = crypto.rando
     if (contest.end_date < dayOf(now)) throw new AppError('Il concorso è già concluso');
     if (contest.total_prizes === 0) throw new AppError('Il numero premi del concorso è 0');
     const alloc = proposedAllocation(db, contest, days);
-    const problems = validateAllocation(contest, days, alloc);
+    const prizeInfo = getPrizes(db, contest.id, now);
+    const problems = [...prizeInfo.problems, ...validateAllocation(contest, days, alloc)];
     if (problems.length) throw new AppError(problems[0], { details: problems });
-    const ins = db.prepare('INSERT INTO winning_moments (contest_id, win_at) VALUES (?, ?)');
+    const moments = [];
     days.forEach((d, i) => {
-      for (const sec of drawSeconds(alloc[i], d.from, d.from + d.available, contest.intraday, randomInt)) {
-        ins.run(contest.id, `${d.date} ${secToTime(sec)}`);
-      }
+      for (const sec of drawSeconds(alloc[i], d.from, d.from + d.available, contest.intraday, randomInt)) moments.push(`${d.date} ${secToTime(sec)}`);
     });
+    moments.sort();
+    const prizeSeq = contest.prize_mode === 'multi' ? interleavePrizes(prizeInfo.prizes, randomInt) : null;
+    const ins = db.prepare('INSERT INTO winning_moments (contest_id, win_at, prize_id) VALUES (?, ?, ?)');
+    moments.forEach((t, i) => ins.run(contest.id, t, prizeSeq ? prizeSeq[i] : null));
     db.prepare('UPDATE contests SET plan_generated_at = ?, updated_at = ? WHERE id = ?').run(now, now, contest.id);
     logEvent(
       db,
@@ -217,8 +257,14 @@ export function generatePlan(db, contestId, actor, now, randomInt = crypto.rando
         type: 'plan.generated',
         actor,
         contestId: contest.id,
-        message: `Piano vincite generato: ${contest.total_prizes} momenti (giorni: ${contest.day_mode}, giornata: ${contest.intraday}, non assegnati: ${contest.rollover})`,
-        data: { total: contest.total_prizes, day_mode: contest.day_mode, intraday: contest.intraday, rollover: contest.rollover },
+        message: `Piano vincite generato: ${contest.total_prizes} momenti (giorni: ${contest.day_mode}, giornata: ${contest.intraday}, non assegnati: ${contest.rollover}${prizeSeq ? `, ${prizeInfo.prizes.length} tipi di premio` : ', premio unico'})`,
+        data: {
+          total: contest.total_prizes,
+          day_mode: contest.day_mode,
+          intraday: contest.intraday,
+          rollover: contest.rollover,
+          prizes: prizeSeq ? prizeInfo.prizes.map((p) => ({ id: p.id, name: p.name, quantity: p.quantity })) : null,
+        },
       },
       now,
     );
@@ -255,8 +301,8 @@ export function listMoments(db, contestId, { page = 1, pageSize = 50, status = '
   const total = db.prepare(countSql).get(pick(countSql, params)).n;
   const size = Math.min(Math.max(Number(pageSize) || 50, 10), 500);
   const p = Math.max(Number(page) || 1, 1);
-  const rowsSql = `SELECT m.id, m.win_at, m.play_id, m.assigned_at, ${statusExpr} AS status, p.code, p.delivery, p.slot_code
-         FROM winning_moments m LEFT JOIN plays p ON p.id = m.play_id
+  const rowsSql = `SELECT m.id, m.win_at, m.play_id, m.assigned_at, ${statusExpr} AS status, p.code, p.delivery, p.slot_code, z.name AS prize
+         FROM winning_moments m LEFT JOIN plays p ON p.id = m.play_id LEFT JOIN prizes z ON z.id = m.prize_id
         WHERE ${where.join(' AND ')} ORDER BY m.win_at, m.id LIMIT :limit OFFSET :offset`;
   const rows = db.prepare(rowsSql).all(pick(rowsSql, { ...params, limit: size, offset: (p - 1) * size }));
   return { total, page: p, pageSize: size, rows };
@@ -265,8 +311,9 @@ export function listMoments(db, contestId, { page = 1, pageSize = 50, status = '
 export function exportMoments(db, contestId) {
   return db
     .prepare(
-      `SELECT m.id, m.win_at, m.assigned_at, m.play_id, p.code, p.slot_code, p.delivery
-         FROM winning_moments m LEFT JOIN plays p ON p.id = m.play_id WHERE m.contest_id = ? ORDER BY m.win_at, m.id`,
+      `SELECT m.id, m.win_at, m.assigned_at, m.play_id, p.code, p.slot_code, p.delivery, z.name AS prize
+         FROM winning_moments m LEFT JOIN plays p ON p.id = m.play_id LEFT JOIN prizes z ON z.id = m.prize_id
+        WHERE m.contest_id = ? ORDER BY m.win_at, m.id`,
     )
     .all(Number(contestId));
 }

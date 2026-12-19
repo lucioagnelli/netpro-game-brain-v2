@@ -15,6 +15,7 @@ import * as codes from './services/codes.js';
 import * as plays from './services/plays.js';
 import * as stats from './services/stats.js';
 import * as refill from './services/refill.js';
+import * as prizes from './services/prizes.js';
 import { listSerialPorts } from './machine/transports.js';
 
 const STATUS_IT = { draft: 'Bozza', scheduled: 'Programmato', running: 'In corso', ended: 'Concluso' };
@@ -201,6 +202,7 @@ export function createApp({ db, sessionSecret, playApiKey, webDist, now = nowLoc
           { header: 'Data', key: 'date', width: 12 },
           { header: 'Giorno', key: 'weekday', width: 12 },
           { header: 'Ora vincente', key: 'time', width: 14 },
+          ...(c.prize_mode === 'multi' ? [{ header: 'Premio', key: 'prize', width: 24 }] : []),
           { header: 'Stato', key: 'status', width: 20 },
           { header: 'Assegnato il', key: 'assigned_at', width: 20 },
           { header: 'Giocata', key: 'play_id', width: 10 },
@@ -252,6 +254,22 @@ export function createApp({ db, sessionSecret, playApiKey, webDist, now = nowLoc
     ]);
   });
 
+  // ---------- Premi e piste ----------
+  api.get('/contests/:id/prizes', (req, res) => res.json(prizes.getPrizes(db, req.params.id, now())));
+  const prizeRoute = (method, url, fn, status = 200) =>
+    api[method](url, (req, res) => {
+      const r = fn(req);
+      changed('prizes', req.params.id);
+      res.status(status).json(r);
+    });
+  prizeRoute('put', '/contests/:id/prizes/mode', (req) => prizes.setPrizeMode(db, req.params.id, req.body.mode, actor(req), now()));
+  prizeRoute('put', '/contests/:id/prizes/slots', (req) =>
+    prizes.assignSlots(db, req.params.id, { prizeId: req.body.prizeId ?? null, slotIds: req.body.slotIds }, actor(req), now()),
+  );
+  prizeRoute('post', '/contests/:id/prizes', (req) => prizes.createPrize(db, req.params.id, req.body, actor(req), now()), 201);
+  prizeRoute('put', '/contests/:id/prizes/:prizeId', (req) => prizes.updatePrize(db, req.params.id, req.params.prizeId, req.body, actor(req), now()));
+  prizeRoute('delete', '/contests/:id/prizes/:prizeId', (req) => prizes.deletePrize(db, req.params.id, req.params.prizeId, actor(req), now()));
+
   // ---------- Refill e carichi ----------
   api.get('/contests/:id/refill', (req, res) => res.json(refill.getRefill(db, req.params.id, now())));
   api.put('/contests/:id/refill', (req, res) => {
@@ -295,6 +313,7 @@ export function createApp({ db, sessionSecret, playApiKey, webDist, now = nowLoc
           { header: 'Esito', key: 'result', width: 12 },
           { header: 'Motivo rifiuto', key: 'reason', width: 34 },
           { header: 'Momento vincente', key: 'win_at', width: 20 },
+          ...(c.prize_mode === 'multi' ? [{ header: 'Premio', key: 'prize', width: 24 }] : []),
           { header: 'Consegna', key: 'delivery', width: 14 },
           { header: 'Consegnato il', key: 'delivered_at', width: 20 },
           { header: 'Pista', key: 'slot_code', width: 8, text: true },

@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Title, Stack, SimpleGrid, TextInput, NumberInput, Select, Button, Group, Text, Alert, Textarea, Badge, Paper } from '@mantine/core';
 import { IconInfoCircle, IconDeviceFloppy, IconSelectAll, IconX } from '@tabler/icons-react';
 import { useApi, useAction } from '../api.js';
 import { Section, StatCard, ConfirmModal } from '../components/ui.jsx';
 import { fmtNum } from '../format.js';
 import MachineComm from './MachineComm.jsx';
+import SlotGrid from '../components/SlotGrid.jsx';
 
 const BAUD = ['1200', '2400', '4800', '9600', '19200', '38400', '57600', '115200'];
 
@@ -112,13 +113,7 @@ function SlotsEditor({ machine }) {
   const [capacity, setCapacity] = useState('');
   const [spring, setSpring] = useState('');
   const [code, setCode] = useState('');
-  const paint = useRef(null); // trascinamento in corso: { add: boolean, moved: boolean }
   const save = useAction({ method: 'PUT', path: '/machine/slots', invalidate: [['machine']], success: (m, vars) => `${vars.body.slots.length} piste aggiornate` });
-  const rows = useMemo(() => {
-    const r = [];
-    for (let i = 1; i <= machine.rows; i++) r.push(machine.slots.filter((s) => s.row_idx === i));
-    return r;
-  }, [machine]);
   const sel = machine.slots.filter((s) => selected.has(s.id));
   const single = sel.length === 1 ? sel[0] : null;
   const selKey = [...selected].sort().join(',');
@@ -131,54 +126,6 @@ function SlotsEditor({ machine }) {
     setCode(single ? single.code : '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selKey, machine]);
-
-  // Aggiunge o toglie un gruppo di piste: se sono già tutte selezionate le toglie, altrimenti le aggiunge.
-  const toggleGroup = (ids) =>
-    setSelected((cur) => {
-      const n = new Set(cur);
-      const all = ids.every((id) => n.has(id));
-      for (const id of ids) {
-        if (all) n.delete(id);
-        else n.add(id);
-      }
-      return n;
-    });
-  const setOne = (id, add) =>
-    setSelected((cur) => {
-      if (cur.has(id) === add) return cur;
-      const n = new Set(cur);
-      if (add) n.add(id);
-      else n.delete(id);
-      return n;
-    });
-
-  // Clic o trascinamento (mouse e touch): la prima pista decide se si aggiunge o si toglie.
-  const slotAt = (e) => {
-    const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-slot]');
-    return el ? Number(el.dataset.slot) : null;
-  };
-  const onPointerDown = (e) => {
-    const id = slotAt(e);
-    if (id == null) return;
-    e.preventDefault();
-    const add = !selected.has(id);
-    paint.current = { add };
-    setOne(id, add);
-  };
-  const onPointerMove = (e) => {
-    if (!paint.current) return;
-    const id = slotAt(e);
-    if (id != null) setOne(id, paint.current.add);
-  };
-  useEffect(() => {
-    const end = () => (paint.current = null);
-    window.addEventListener('pointerup', end);
-    window.addEventListener('pointercancel', end);
-    return () => {
-      window.removeEventListener('pointerup', end);
-      window.removeEventListener('pointercancel', end);
-    };
-  }, []);
 
   const apply = (patch) => save.mutate({ body: { slots: sel.map((s) => ({ id: s.id, ...patch })) } });
   const applyFields = () =>
@@ -218,27 +165,7 @@ function SlotsEditor({ machine }) {
       </Group>
       <SimpleGrid cols={{ base: 1, lg: 3 }} spacing="md">
         <div style={{ gridColumn: 'span 2' }}>
-          <div
-            className="vend"
-            style={{ gridTemplateColumns: `28px repeat(${machine.cols}, minmax(52px, 1fr))`, touchAction: 'none' }}
-            onPointerDown={onPointerDown}
-            onPointerMove={onPointerMove}
-          >
-            <div />
-            {Array.from({ length: machine.cols }, (_, c) => (
-              <div
-                key={c}
-                className="vend-col-label"
-                title="Seleziona la colonna"
-                onClick={() => toggleGroup(machine.slots.filter((s) => s.col_idx === c + 1).map((s) => s.id))}
-              >
-                {c + 1}
-              </div>
-            ))}
-            {rows.map((r, i) => (
-              <Row key={i} index={i} slots={r} selected={selected} onRow={() => toggleGroup(r.map((s) => s.id))} />
-            ))}
-          </div>
+          <SlotGrid machine={machine} selected={selected} setSelected={setSelected} />
         </div>
         <Paper withBorder p="md" radius="md">
           {sel.length === 0 ? (
@@ -291,22 +218,5 @@ function SlotsEditor({ machine }) {
         </Paper>
       </SimpleGrid>
     </Section>
-  );
-}
-
-function Row({ index, slots, selected, onRow }) {
-  return (
-    <>
-      <div className="vend-shelf-label" onClick={onRow} title="Seleziona il ripiano">
-        R{index + 1}
-      </div>
-      {slots.map((s) => (
-        <div key={s.id} data-slot={s.id} className={`vend-slot${selected.has(s.id) ? ' selected' : ''}${s.enabled ? '' : ' disabled'}`}>
-          <div className="vend-code">{s.code}</div>
-          {s.spring && <div className="vend-spring">{s.spring}</div>}
-          <div className="vend-cap">{s.enabled ? `${s.capacity} pz` : 'off'}</div>
-        </div>
-      ))}
-    </>
   );
 }

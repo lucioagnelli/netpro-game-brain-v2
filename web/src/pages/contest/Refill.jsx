@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { Stack, SimpleGrid, SegmentedControl, NumberInput, Select, Group, Button, Text, Alert, Table, Badge, TextInput, ActionIcon, Anchor } from '@mantine/core';
+import { Stack, SimpleGrid, SegmentedControl, NumberInput, Select, Group, Button, Text, Alert, Table, Badge, TextInput, ActionIcon, Anchor, ColorSwatch } from '@mantine/core';
 import { CompositeChart } from '@mantine/charts';
 import { IconTruckDelivery, IconPackage, IconCalendarEvent, IconAlertTriangle, IconTrash, IconPlus, IconInfoCircle, IconBox } from '@tabler/icons-react';
 import { useApi, useAction } from '../../api.js';
@@ -16,11 +16,12 @@ export default function Refill({ contest }) {
   const { data } = useApi(['contest', id, 'refill'], `/contests/${id}/refill`);
   if (!data) return null;
   const next = data.next_visit;
+  const multi = data.prize_mode === 'multi';
 
   return (
     <Stack>
       <SimpleGrid cols={{ base: 2, md: 4 }}>
-        <StatCard label="Capienza macchina" value={`${fmtNum(data.machine.capacity)} pz`} hint={`${data.machine.slots} piste attive`} icon={IconBox} />
+        <StatCard label={multi ? 'Capienza piste dei premi' : 'Capienza macchina'} value={`${fmtNum(data.machine.capacity)} pz`} hint={`${data.machine.slots} piste attive`} icon={IconBox} />
         <StatCard
           label={data.tracked ? 'Scorta attuale' : 'Scorta stimata'}
           value={`${fmtNum(data.stock)} pz`}
@@ -31,7 +32,7 @@ export default function Refill({ contest }) {
         <StatCard
           label="Refill previsti"
           value={fmtNum(data.refill_count)}
-          hint={`${fmtNum(data.refill_pieces)} pezzi · minimo teorico ${data.min_refills ?? '—'}`}
+          hint={multi ? `${fmtNum(data.refill_pieces)} pezzi in totale, per tutti i premi` : `${fmtNum(data.refill_pieces)} pezzi · minimo teorico ${data.min_refills ?? '—'}`}
           icon={IconTruckDelivery}
           color="orange"
         />
@@ -51,6 +52,8 @@ export default function Refill({ contest }) {
           ))}
         </Alert>
       )}
+
+      {multi && <PrizeGroups groups={data.groups} />}
 
       <SimpleGrid cols={{ base: 1, lg: 2 }}>
         <Settings contest={contest} data={data} />
@@ -86,6 +89,7 @@ export default function Refill({ contest }) {
               <Table.Tr>
                 <Table.Th>#</Table.Th>
                 <Table.Th>Intervento</Table.Th>
+                {multi && <Table.Th>Premio</Table.Th>}
                 <Table.Th>Quando</Table.Th>
                 <Table.Th>Entro</Table.Th>
                 <Table.Th ta="right">Scorta</Table.Th>
@@ -94,23 +98,24 @@ export default function Refill({ contest }) {
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
-              {data.initial_load && (
-                <Table.Tr>
+              {(multi ? data.groups.filter((g) => g.initial_load).map((g) => ({ ...g.initial_load, prize: g.prize })) : data.initial_load ? [data.initial_load] : []).map((l) => (
+                <Table.Tr key={`init-${l.prize?.id ?? 0}`}>
                   <Table.Td c="dimmed">0</Table.Td>
                   <Table.Td>
                     <Badge color="indigo" variant="light">
                       Carico iniziale
                     </Badge>
                   </Table.Td>
+                  {multi && <Table.Td>{l.prize.name}</Table.Td>}
                   <Table.Td>Prima dell'apertura</Table.Td>
-                  <Table.Td>{fmtDate(data.initial_load.before)}</Table.Td>
+                  <Table.Td>{fmtDate(l.before)}</Table.Td>
                   <Table.Td ta="right">0</Table.Td>
                   <Table.Td ta="right" fw={700}>
-                    {fmtNum(data.initial_load.quantity)}
+                    {fmtNum(l.quantity)}
                   </Table.Td>
-                  <Table.Td ta="right">{fmtNum(data.initial_load.quantity)}</Table.Td>
+                  <Table.Td ta="right">{fmtNum(l.quantity)}</Table.Td>
                 </Table.Tr>
-              )}
+              ))}
               {data.visits.map((v) => (
                 <Table.Tr key={v.n}>
                   <Table.Td c="dimmed">{v.n}</Table.Td>
@@ -119,6 +124,7 @@ export default function Refill({ contest }) {
                       {v.urgent ? 'Refill urgente' : 'Refill'}
                     </Badge>
                   </Table.Td>
+                  {multi && <Table.Td>{v.prize}</Table.Td>}
                   <Table.Td style={{ whiteSpace: 'nowrap' }}>{short(v.trigger_at)}</Table.Td>
                   <Table.Td style={{ whiteSpace: 'nowrap' }}>{v.deadline_at ? short(v.deadline_at) : '—'}</Table.Td>
                   <Table.Td ta="right">{fmtNum(v.stock_before)}</Table.Td>
@@ -130,7 +136,7 @@ export default function Refill({ contest }) {
               ))}
               {!data.initial_load && data.visits.length === 0 && (
                 <Table.Tr>
-                  <Table.Td colSpan={7}>
+                  <Table.Td colSpan={multi ? 8 : 7}>
                     <Text c="dimmed" ta="center" py="sm">
                       La scorta attuale basta fino alla fine del concorso.
                     </Text>
@@ -151,6 +157,74 @@ export default function Refill({ contest }) {
   );
 }
 
+/** Premi diversi per pista: scorta e refill di ogni premio sulle sue piste. */
+function PrizeGroups({ groups }) {
+  return (
+    <Section title="Scorta per premio" description="Ogni premio ha le sue piste: scorta e refill sono calcolati separatamente.">
+      <Table.ScrollContainer minWidth={760}>
+        <Table verticalSpacing={6} fz="sm">
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>Premio</Table.Th>
+              <Table.Th ta="right">Capienza</Table.Th>
+              <Table.Th ta="right">Scorta</Table.Th>
+              <Table.Th ta="right">Da erogare</Table.Th>
+              <Table.Th ta="right">Refill</Table.Th>
+              <Table.Th>Prossimo refill</Table.Th>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {groups.map((g) => (
+              <Table.Tr key={g.prize.id}>
+                <Table.Td>
+                  <Group gap="xs" wrap="nowrap">
+                    <ColorSwatch color={`var(--mantine-color-${g.prize.color}-6)`} size={12} />
+                    <Text fw={600} size="sm">
+                      {g.prize.name}
+                    </Text>
+                    <Text size="xs" c="dimmed" className="mono">
+                      {g.slots} piste
+                    </Text>
+                  </Group>
+                </Table.Td>
+                <Table.Td ta="right">{fmtNum(g.capacity)}</Table.Td>
+                <Table.Td ta="right" c={g.stock <= g.threshold_pieces ? 'red' : undefined} fw={600}>
+                  {fmtNum(g.stock)}
+                  {!g.tracked && (
+                    <Text span size="xs" c="dimmed">
+                      {' '}
+                      stim.
+                    </Text>
+                  )}
+                </Table.Td>
+                <Table.Td ta="right">{fmtNum(g.to_dispense)}</Table.Td>
+                <Table.Td ta="right">
+                  {fmtNum(g.refill_count)}{' '}
+                  <Text span size="xs" c="dimmed">
+                    ({fmtNum(g.refill_pieces)} pz)
+                  </Text>
+                </Table.Td>
+                <Table.Td>
+                  {g.next_visit ? (
+                    <Text size="sm" c={g.next_visit.urgent ? 'red' : undefined}>
+                      {short(g.next_visit.trigger_at)}
+                      {g.next_visit.deadline_at ? ` · entro ${short(g.next_visit.deadline_at)}` : ''}
+                    </Text>
+                  ) : (
+                    <Text size="sm" c="dimmed">
+                      nessuno
+                    </Text>
+                  )}
+                </Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
+      </Table.ScrollContainer>
+    </Section>
+  );
+}
+
 function Settings({ contest, data }) {
   const id = String(contest.id);
   const [v, setV] = useState(data.settings);
@@ -163,6 +237,7 @@ function Settings({ contest, data }) {
     setDirty(true);
     setV((x) => ({ ...x, ...patch }));
   };
+  const multi = data.prize_mode === 'multi';
   const pieces = v.refill_mode === 'threshold' ? (v.refill_unit === 'slot' ? (Number(v.refill_threshold) || 0) * data.machine.slots : Number(v.refill_threshold) || 0) : 0;
 
   return (
@@ -185,20 +260,27 @@ function Settings({ contest, data }) {
               onChange={(x) => change({ refill_unit: x })}
               allowDeselect={false}
               data={[
-                { value: 'machine', label: 'Tutta la macchina' },
+                { value: 'machine', label: multi ? 'Le piste di ogni premio' : 'Tutta la macchina' },
                 { value: 'slot', label: 'Ogni pista' },
               ]}
             />
           </Group>
         ) : (
           <Text size="sm" c="dimmed">
-            Il refill viene previsto quando la macchina eroga l'ultimo pezzo, prima della vincita successiva.
+            {multi
+              ? "Il refill di un premio viene previsto quando le sue piste erogano l'ultimo pezzo, prima della vincita successiva di quel premio."
+              : "Il refill viene previsto quando la macchina eroga l'ultimo pezzo, prima della vincita successiva."}
           </Text>
         )}
-        {v.refill_mode === 'threshold' && (
+        {v.refill_mode === 'threshold' && !multi && (
           <Text size="sm" c="dimmed">
             Refill quando nella macchina restano {fmtNum(pieces)} pezzi o meno
             {v.refill_unit === 'slot' ? ` (${v.refill_threshold || 0} × ${data.machine.slots} piste)` : ''}.
+          </Text>
+        )}
+        {v.refill_mode === 'threshold' && multi && (
+          <Text size="sm" c="dimmed">
+            Refill di un premio quando sulle sue piste restano {v.refill_unit === 'slot' ? `${v.refill_threshold || 0} pezzi per pista` : `${v.refill_threshold || 0} pezzi in totale`} o meno.
           </Text>
         )}
         <Group justify="flex-end">
@@ -226,30 +308,47 @@ function Settings({ contest, data }) {
 }
 
 function StockForm({ contestId, data }) {
-  const [kind, setKind] = useState(data.tracked ? 'refill' : 'load');
-  const [quantity, setQuantity] = useState(data.suggested_load);
+  const multi = data.prize_mode === 'multi';
+  const [prizeId, setPrizeId] = useState(multi && data.groups[0] ? String(data.groups[0].prize.id) : null);
+  // Con premi diversi per pista scorta, capienza e quantità proposta sono quelle del premio scelto.
+  const g = multi ? (data.groups.find((x) => String(x.prize.id) === prizeId) ?? data.groups[0]) : { ...data, capacity: data.machine.capacity };
+  const [kind, setKind] = useState(g?.tracked ? 'refill' : 'load');
+  // Primo carico registrato a concorso avviato: si inseriscono i pezzi presenti adesso (proposta = scorta stimata).
+  const proposal = (x) => (x ? (x.tracked ? x.suggested_load : x.initial_load ? x.initial_load.quantity : x.stock) : 0);
+  const [quantity, setQuantity] = useState(proposal(g));
   const [note, setNote] = useState('');
   useEffect(() => {
-    setKind(data.tracked ? 'refill' : 'load');
-    setQuantity(data.suggested_load);
-  }, [data.tracked, data.suggested_load]);
+    setKind(g?.tracked ? 'refill' : 'load');
+    setQuantity(proposal(g));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [g?.tracked, g?.suggested_load, g?.stock, prizeId]);
   const add = useAction({
     path: `/contests/${contestId}/stock`,
     invalidate: [['contest', contestId], ['dashboard']],
     success: 'Carico registrato',
     onSuccess: () => setNote(''),
   });
-  const after = (data.tracked ? data.stock : 0) + (Number(quantity) || 0);
+  if (!g) return null;
+  const after = (g.tracked ? g.stock : 0) + (Number(quantity) || 0);
 
   return (
     <Section title="Registra carico" description="Registra ogni carico fatto sulla macchina: la previsione parte dalla scorta reale.">
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          add.mutate({ body: { kind, quantity, note } });
+          add.mutate({ body: { kind, quantity, note, prize_id: multi ? Number(prizeId) : undefined } });
         }}
       >
         <Stack>
+          {multi && (
+            <Select
+              label="Premio caricato"
+              value={prizeId}
+              onChange={(x) => x && setPrizeId(x)}
+              allowDeselect={false}
+              data={data.groups.map((x) => ({ value: String(x.prize.id), label: `${x.prize.name} (piste ${x.prize.slot_codes.join(' ')})` }))}
+            />
+          )}
           <SegmentedControl
             value={kind}
             onChange={setKind}
@@ -262,7 +361,15 @@ function StockForm({ contestId, data }) {
           <Group align="flex-end" grow>
             <NumberInput
               label="Pezzi"
-              description={kind === 'adjust' ? 'Negativo per togliere pezzi' : `Proposti: ${fmtNum(data.suggested_load)} per riempire`}
+              description={
+                kind === 'adjust'
+                  ? 'Negativo per togliere pezzi'
+                  : g.tracked
+                    ? `Proposti: ${fmtNum(g.suggested_load)} per riempire`
+                    : g.initial_load
+                      ? `Proposti: ${fmtNum(g.initial_load.quantity)} per il carico iniziale`
+                      : `Pezzi presenti adesso (stima: ${fmtNum(g.stock)})`
+              }
               value={quantity}
               onChange={setQuantity}
               allowDecimal={false}
@@ -271,8 +378,8 @@ function StockForm({ contestId, data }) {
             <TextInput label="Nota" placeholder="es. refill del mattino" value={note} onChange={(e) => setNote(e.currentTarget.value)} />
           </Group>
           <Group justify="space-between">
-            <Text size="sm" c={after > data.machine.capacity ? 'red' : 'dimmed'}>
-              Scorta dopo il carico: {fmtNum(after)} / {fmtNum(data.machine.capacity)}
+            <Text size="sm" c={after > g.capacity ? 'red' : 'dimmed'}>
+              Scorta dopo il carico: {fmtNum(after)} / {fmtNum(g.capacity)}
             </Text>
             <Button type="submit" leftSection={<IconPlus size={16} />} loading={add.isPending} disabled={!Number(quantity)}>
               Registra
@@ -299,6 +406,7 @@ function History({ contestId, loads }) {
             <Table.Tr>
               <Table.Th>Data e ora</Table.Th>
               <Table.Th>Tipo</Table.Th>
+              <Table.Th>Premio</Table.Th>
               <Table.Th ta="right">Pezzi</Table.Th>
               <Table.Th>Nota</Table.Th>
               <Table.Th>Operatore</Table.Th>
@@ -310,6 +418,7 @@ function History({ contestId, loads }) {
               <Table.Tr key={l.id}>
                 <Table.Td>{fmtDateTime(l.at)}</Table.Td>
                 <Table.Td>{KINDS[l.kind]}</Table.Td>
+                <Table.Td>{l.prize ?? '—'}</Table.Td>
                 <Table.Td ta="right" fw={600}>
                   {l.quantity > 0 ? `+${l.quantity}` : l.quantity}
                 </Table.Td>

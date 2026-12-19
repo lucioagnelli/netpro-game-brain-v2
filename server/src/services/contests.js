@@ -120,6 +120,8 @@ export function updateContest(db, id, input, actor, now) {
   const prev = getContest(db, id, now);
   const c = validate({ ...prev, ...input });
   if (!c.code) c.code = prev.code;
+  // Con premi diversi per pista il totale è la somma delle quantità dei premi.
+  if (prev.prize_mode === 'multi') c.total_prizes = prev.total_prizes;
   if (c.code !== prev.code && db.prepare('SELECT 1 FROM contests WHERE code = ? AND id != ?').get(c.code, prev.id)) {
     throw new AppError(`Il codice ${c.code} è già usato`);
   }

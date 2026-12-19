@@ -84,6 +84,16 @@ body {
   color: var(--mantine-color-dimmed);
 }
 
+.vend-prize {
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
 .vend-spring {
   font-size: 10px;
   color: var(--mantine-color-indigo-7);
