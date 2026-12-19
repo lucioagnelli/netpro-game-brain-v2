@@ -47,6 +47,10 @@ Gira su un Raspberry Pi collegato a **una** macchina; i concorsi si susseguono s
   dell'inizio del concorso. Le prove sono registrate a parte: non bruciano codici dei clienti, non
   usano i momenti vincenti e non toccano scorte, statistiche e report.
 - **Sistema**: riavvio del touchscreen, del gestionale o del Raspberry dalla pagina web.
+- **Operazioni straordinarie** (Riepilogo del concorso), anche a concorso iniziato, confermate con un
+  codice di controllo monouso (5 minuti, 3 tentativi) e precedute da una copia di sicurezza del database:
+  *ripianifica* i premi non vinti da adesso alla fine, *azzera* il concorso (prove e demo),
+  *elimina* il concorso.
 - **Monitoraggio remoto** (MQTT): stato periodico, statistiche dei concorsi, tutte le giocate e il
   registro operazioni inviati al server di monitoraggio (progetto `netpro-game-brain-monitor`);
   se la rete manca, giocate ed eventi partono appena torna. Protocollo: [docs/MQTT.md](docs/MQTT.md).
@@ -137,3 +141,20 @@ Autenticazione con header `X-Api-Key: <PLAY_API_KEY di .env>`.
 
 
 Struttura e scelte tecniche: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Copie di sicurezza e ripristino
+
+Prima di ogni operazione straordinaria il gestionale salva una copia completa del database in
+`data/backups/` (ultime 10), per esempio `npgb-20261219-233835-prima-delete-NPGB-2026-9AXVF.sqlite`.
+Per tornare alla situazione precedente:
+
+```bash
+sudo systemctl stop npgb
+cd ~/netpro-game-brain-v2/data
+cp npgb.sqlite npgb.sqlite.prima-del-ripristino     # per sicurezza
+rm -f npgb.sqlite-wal npgb.sqlite-shm
+cp backups/<nome-della-copia>.sqlite npgb.sqlite
+sudo systemctl start npgb
+```
+
+Il ripristino riporta tutto il database a quel momento: le giocate fatte dopo la copia vanno perse.

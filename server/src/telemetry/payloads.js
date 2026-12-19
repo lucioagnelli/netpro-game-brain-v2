@@ -199,7 +199,7 @@ export function playsBatch(db, afterSeq) {
 export function eventsBatch(db, afterId) {
   const rows = db
     .prepare(
-      `SELECT e.id, e.at, e.level, e.type, e.actor, c.code AS contest, e.message
+      `SELECT e.id, e.at, e.level, e.type, e.actor, COALESCE(c.code, json_extract(e.data, '$.code')) AS contest, e.message
          FROM events e LEFT JOIN contests c ON c.id = e.contest_id WHERE e.id > ? ORDER BY e.id LIMIT ?`,
     )
     .all(afterId, BATCH);

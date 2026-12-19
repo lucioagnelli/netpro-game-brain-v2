@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { Stack, SimpleGrid, SegmentedControl, Text, Group, Button, Alert, Table, NumberInput, Badge, Radio, ColorSwatch } from '@mantine/core';
 import { DatePickerInput } from '@mantine/dates';
 import { BarChart } from '@mantine/charts';
-import { IconDice5, IconAlertTriangle, IconFileSpreadsheet, IconRotate, IconLock, IconGift, IconClockHour4, IconHourglass } from '@tabler/icons-react';
+import { IconDice5, IconAlertTriangle, IconFileSpreadsheet, IconRotate, IconCalendarRepeat, IconLock, IconGift, IconClockHour4, IconHourglass } from '@tabler/icons-react';
 import { useApi, useAction } from '../../api.js';
 import { Section, StatCard, ConfirmButton, MapBadge, Pager } from '../../components/ui.jsx';
+import { DangerModal } from '../../components/DangerZone.jsx';
 import { fmtDay, fmtNum, fmtDuration, fmtDateTime, MOMENT, WEEKDAYS_SHORT, DELIVERY } from '../../format.js';
 
 const DAY_MODES = [
@@ -27,6 +28,7 @@ export default function Plan({ contest }) {
   const [settings, setSettings] = useState(null);
   const [manual, setManual] = useState({});
   const [dirty, setDirty] = useState(false);
+  const [danger, setDanger] = useState(null);
 
   useEffect(() => {
     if (plan && !dirty) {
@@ -84,7 +86,7 @@ export default function Plan({ contest }) {
                 variant="light"
                 leftSection={<IconRotate size={16} />}
                 title="Annullare il piano vincite?"
-                message="Tutti i momenti vincenti verranno eliminati. È possibile solo se nessun premio è ancora stato vinto. L'operazione resta nel registro."
+                message="Tutti i momenti vincenti verranno eliminati. È possibile solo se nessun premio è ancora stato vinto: altrimenti usa Ripianifica, oppure Azzera nel Riepilogo. L'operazione resta nel registro."
                 confirmLabel="Annulla piano"
                 onConfirm={() => reset.mutate()}
                 loading={reset.isPending}
@@ -92,6 +94,11 @@ export default function Plan({ contest }) {
               >
                 Annulla piano
               </ConfirmButton>
+              {s.assigned > 0 && contest.status !== 'ended' && (
+                <Button variant="light" color="orange" leftSection={<IconCalendarRepeat size={16} />} onClick={() => setDanger('replan')}>
+                  Ripianifica
+                </Button>
+              )}
             </Group>
           </Group>
         </Alert>
@@ -216,6 +223,7 @@ export default function Plan({ contest }) {
       </Section>
 
       {generated && <Moments contest={contest} />}
+      <DangerModal contest={contest} action={danger} onClose={() => setDanger(null)} />
     </Stack>
   );
 }

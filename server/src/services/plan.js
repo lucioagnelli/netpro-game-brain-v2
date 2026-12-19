@@ -285,6 +285,54 @@ export function resetPlan(db, contestId, actor, now) {
   });
 }
 
+/**
+ * Nuovo piano per i premi non ancora vinti, da adesso alla fine del concorso, con le regole attuali.
+ * Le giocate e i momenti già vinti restano; i momenti non vinti (anche quelli scaduti) vengono sostituiti.
+ * Con la ripartizione manuale, i premi rimasti seguono le proporzioni impostate per i giorni futuri.
+ */
+export function replanRemaining(db, contestId, actor, now, randomInt = crypto.randomInt) {
+  const { contest, days } = loadContext(db, contestId, now);
+  if (!contest.plan_generated_at) throw new AppError('Il piano vincite non è ancora stato generato');
+  const won = db.prepare('SELECT COUNT(*) AS n FROM winning_moments WHERE contest_id = ? AND play_id IS NOT NULL').get(contest.id).n;
+  const remaining = contest.total_prizes - won;
+  if (remaining <= 0) throw new AppError('Tutti i premi del concorso sono già stati vinti');
+  if (days.every((d) => d.available <= 0)) throw new AppError('Nessun orario di apertura rimasto fino alla fine del concorso');
+  let alloc;
+  if (contest.day_mode === 'manual') {
+    const manual = new Map(db.prepare('SELECT date, prizes FROM plan_days WHERE contest_id = ?').all(contest.id).map((r) => [r.date, r.prizes]));
+    const weights = days.map((d) => (d.available > 0 ? manual.get(d.date) ?? 0 : 0));
+    alloc = weights.some((w) => w > 0) ? apportion(remaining, weights) : allocateDays(days, remaining, 'hours');
+  } else {
+    alloc = allocateDays(days, remaining, contest.day_mode);
+  }
+  days.forEach((d, i) => {
+    if (alloc[i] > d.available) throw new AppError(`${d.date}: ${alloc[i]} premi in ${d.available} secondi disponibili`);
+  });
+  let prizeSeq = null;
+  if (contest.prize_mode === 'multi') {
+    const wonBy = new Map(
+      db.prepare('SELECT prize_id, COUNT(*) AS n FROM winning_moments WHERE contest_id = ? AND play_id IS NOT NULL GROUP BY prize_id').all(contest.id).map((r) => [r.prize_id, r.n]),
+    );
+    const left = getPrizes(db, contest.id, now).prizes.map((p) => ({ ...p, quantity: Math.max(0, p.quantity - (wonBy.get(p.id) ?? 0)) }));
+    prizeSeq = interleavePrizes(left, randomInt);
+    if (prizeSeq.length !== remaining) throw new AppError(`I premi rimasti per tipo (${prizeSeq.length}) non corrispondono ai premi da assegnare (${remaining})`);
+  }
+  const removed = db.prepare('DELETE FROM winning_moments WHERE contest_id = ? AND play_id IS NULL').run(contest.id).changes;
+  const moments = [];
+  days.forEach((d, i) => {
+    for (const sec of drawSeconds(alloc[i], d.from, d.from + d.available, contest.intraday, randomInt)) moments.push(`${d.date} ${secToTime(sec)}`);
+  });
+  moments.sort();
+  const ins = db.prepare('INSERT INTO winning_moments (contest_id, win_at, prize_id) VALUES (?, ?, ?)');
+  moments.forEach((t, i) => ins.run(contest.id, t, prizeSeq ? prizeSeq[i] : null));
+  db.prepare('UPDATE contests SET updated_at = ? WHERE id = ?').run(now, contest.id);
+  const first = moments[0];
+  return {
+    message: `Piano ripianificato: ${won} premi già vinti restano, ${remaining} premi ridistribuiti da ${first ? `${first.slice(8, 10)}/${first.slice(5, 7)}/${first.slice(0, 4)} ${first.slice(11, 16)}` : '—'} alla fine del concorso (${removed} momenti non vinti sostituiti)`,
+    data: { won, remaining, removed, from: now },
+  };
+}
+
 /** Elenco momenti con stato: won (assegnato), due (scaduto, in attesa di giocata), expired, future. */
 export function listMoments(db, contestId, { page = 1, pageSize = 50, status = '', date = '' }, now) {
   const contest = getContest(db, contestId, now);

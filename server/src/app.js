@@ -22,6 +22,7 @@ import { slotStock, currentSlotStock } from './services/slotstock.js';
 import * as system from './services/system.js';
 import * as service from './services/service.js';
 import { getTelemetryConfig, saveTelemetryConfig, resetSync } from './telemetry/publisher.js';
+import * as danger from './services/danger.js';
 import { listSerialPorts } from './machine/transports.js';
 
 const STATUS_IT = { draft: 'Bozza', scheduled: 'Programmato', running: 'In corso', ended: 'Concluso' };
@@ -48,6 +49,8 @@ export function createApp({
   kioskGuard = kiosk.createKioskGuard(),
   telemetry = null,
   appInfo = {},
+  dbFile = null,
+  backupDir: backupDirOpt = undefined,
   runCommand = system.runCommand,
 }) {
   const app = express();
@@ -311,12 +314,21 @@ export function createApp({
     changed('contest', c.id);
     res.json(c);
   });
-  api.delete('/contests/:id', (req, res) => {
-    const cover = contests.getContest(db, req.params.id, now()).cover_file;
-    contests.deleteContest(db, req.params.id, actor(req), now());
-    if (cover && mediaDir) fs.rmSync(path.join(mediaDir, path.basename(cover)), { force: true });
+  // Operazioni straordinarie (ripianifica, azzera, elimina) con codice di controllo.
+  const backupDir = backupDirOpt !== undefined ? backupDirOpt : dbFile && dbFile !== ':memory:' ? path.join(path.dirname(dbFile), 'backups') : null;
+  api.get('/contests/:id/danger', (req, res) => {
+    const { fingerprint, ...imp } = danger.impact(db, req.params.id, now());
+    res.json(imp);
+  });
+  api.post('/contests/:id/danger/:action/challenge', (req, res) => {
+    res.json(danger.createChallenge(db, { contestId: req.params.id, action: req.params.action, user: actor(req), options: req.body ?? {}, now: now(), machine: ctl }));
+  });
+  api.post('/contests/:id/danger/:action/confirm', (req, res) => {
+    const r = danger.confirmChallenge(db, { contestId: req.params.id, action: req.params.action, user: actor(req), code: req.body?.code, now: now(), machine: ctl, backupDir });
+    if (r.cover && mediaDir) fs.rmSync(path.join(mediaDir, path.basename(r.cover)), { force: true });
     changed('contest', req.params.id);
-    res.json({ ok: true });
+    changed('plan', req.params.id);
+    res.json(r);
   });
   api.get('/contests/:id/schedule', (req, res) => res.json(contests.getSchedule(db, contests.getContest(db, req.params.id, now()).id)));
   api.put('/contests/:id/schedule', (req, res) => {

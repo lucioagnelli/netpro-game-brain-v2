@@ -1,25 +1,18 @@
-import { Link, useNavigate } from 'react-router';
+import { Link } from 'react-router';
 import { SimpleGrid, Stack, Group, Text, ThemeIcon, Table, Badge, Button } from '@mantine/core';
-import { IconCheck, IconX, IconTrash } from '@tabler/icons-react';
+import { IconCheck, IconX } from '@tabler/icons-react';
 import { useApi, useAction } from '../../api.js';
-import { Section, ConfirmButton } from '../../components/ui.jsx';
+import { Section } from '../../components/ui.jsx';
+import { DangerZone } from '../../components/DangerZone.jsx';
 import ContestForm from '../../components/ContestForm.jsx';
 import { fmtDateTime, fmtNum } from '../../format.js';
 
 export default function Overview({ contest }) {
-  const navigate = useNavigate();
   const id = String(contest.id);
   const events = useApi(['contest', id, 'events'], `/contests/${id}/events`);
   const codes = useApi(['contest', id, 'codes'], `/contests/${id}/codes`);
   const prizes = useApi(['contest', id, 'prizes'], `/contests/${id}/prizes`);
   const save = useAction({ method: 'PUT', path: `/contests/${id}`, invalidate: [['contest', id], ['contests']], success: 'Dati del concorso salvati' });
-  const del = useAction({
-    method: 'DELETE',
-    path: `/contests/${id}`,
-    invalidate: [['contests'], ['dashboard']],
-    success: 'Concorso eliminato',
-    onSuccess: () => navigate('/concorsi'),
-  });
 
   const steps = [
     { done: true, label: 'Dati del concorso', hint: `${fmtNum(contest.total_prizes)} premi` },
@@ -40,24 +33,7 @@ export default function Overview({ contest }) {
         <Section title="Dati del concorso">
           <ContestForm key={contest.updated_at} initial={contest} locked={!!contest.plan_generated_at} loading={save.isPending} onSubmit={(body) => save.mutate({ body })} />
         </Section>
-        <Section
-          title="Elimina concorso"
-          description="Possibile solo se non ci sono giocate registrate. Elimina anche piano e codici."
-          right={
-            <ConfirmButton
-              variant="light"
-              leftSection={<IconTrash size={16} />}
-              title="Eliminare il concorso?"
-              message={`Il concorso ${contest.code} verrà eliminato con piano vincite e codici. L'operazione non è reversibile.`}
-              confirmLabel="Elimina"
-              onConfirm={() => del.mutate()}
-              loading={del.isPending}
-              disabled={contest.plays > 0}
-            >
-              Elimina
-            </ConfirmButton>
-          }
-        />
+        <DangerZone contest={contest} />
       </Stack>
       <Stack>
         <Section title="Preparazione">

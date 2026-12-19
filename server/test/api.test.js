@@ -81,7 +81,7 @@ test('flusso completo via API', async () => {
   assert.equal(stats.totals.rejected, 1);
   assert.equal(stats.codes.used, 2);
   assert.equal((await call('POST', `/contests/${c.id}/plan/reset`)).status, 400);
-  assert.equal((await call('DELETE', `/contests/${c.id}`)).status, 400);
+  assert.equal((await call('DELETE', `/contests/${c.id}`)).status, 404); // solo con codice di controllo
   for (const f of ['plays.xlsx', 'plan.xlsx', 'codes.xlsx']) assert.equal((await call('GET', `/contests/${c.id}/${f}`)).status, 200);
   const dash = (await call('GET', '/dashboard')).body;
   assert.equal(dash.active, true);

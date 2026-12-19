@@ -1,6 +1,10 @@
 import { tx, logEvent, pick } from '../db.js';
 import { AppError, notFound, str } from '../errors.js';
 import { dayOf } from '../time.js';
+
+// Numero della nuova giocata: mai riusato, anche dopo l'eliminazione delle giocate di un concorso
+// (il monitoraggio identifica le giocate con questo numero).
+const NEXT_ID = "(SELECT MAX(COALESCE((SELECT MAX(id) FROM plays), 0), COALESCE((SELECT value FROM sync_counter WHERE name = 'plays_id_floor'), 0)) + 1)";
 import { activeContest, getContest } from './contests.js';
 
 export const REASONS = {
@@ -37,7 +41,7 @@ export function play(db, { code, source = 'api' }, now) {
     const reject = (reason, codeId = null) => {
       const id = Number(
         db
-          .prepare("INSERT INTO plays (contest_id, played_at, code, code_id, result, reason, source) VALUES (?, ?, ?, ?, 'rejected', ?, ?)")
+          .prepare(`INSERT INTO plays (id, contest_id, played_at, code, code_id, result, reason, source) VALUES (${NEXT_ID}, ?, ?, ?, ?, 'rejected', ?, ?)`)
           .run(contest.id, now, raw.slice(0, 12), codeId, reason, source).lastInsertRowid,
       );
       return { playId: id, contestId: contest.id, result: 'rejected', reason, message: REASONS[reason] };
@@ -53,7 +57,7 @@ export function play(db, { code, source = 'api' }, now) {
     const result = moment ? 'win' : 'lose';
     const playId = Number(
       db
-        .prepare('INSERT INTO plays (contest_id, played_at, code, code_id, result, moment_id, delivery, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .prepare(`INSERT INTO plays (id, contest_id, played_at, code, code_id, result, moment_id, delivery, source) VALUES (${NEXT_ID}, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(contest.id, now, raw, k.id, result, moment?.id ?? null, moment ? 'pending' : null, source).lastInsertRowid,
     );
     db.prepare("UPDATE codes SET status = 'used', used_at = ?, play_id = ? WHERE id = ?").run(now, playId, k.id);
