@@ -35,12 +35,19 @@ Gira su un Raspberry Pi collegato a **una** macchina; i concorsi si susseguono s
 - **Comunicazione con la macchina**: comandi di erogazione alla Adimac via seriale, simulatore per
   provare tutto senza hardware, erogazione di prova, traffico seriale in tempo reale. Le vincite
   vengono erogate automaticamente dalla pista più carica.
+- **Premi**: premio unico (contenitore a sorpresa, su tutte le piste) oppure premi diversi per pista,
+  ognuno con nome, quantità e piste dedicate; il piano vincite distribuisce ogni premio su tutto il
+  concorso e le piste dello stesso premio si svuotano in modo uniforme.
+- **Touchscreen** (`/kiosk`, schermo verticale 1080×1920): copertina video in loop caricata dal
+  gestionale per ogni concorso, inserimento del codice con tasti grandi, attesa dell'esito,
+  "Hai vinto" (con il nome del premio nella modalità a premi diversi) ed erogazione, "Non hai vinto,
+  ritenta", errore di erogazione con rinvio al personale. Blocco di 60 s dopo 5 codici non validi.
 - **Tempo reale**: dashboard, giocate e statistiche si aggiornano da sole (Server-Sent Events).
 - **Accesso con utente e password** e registro di tutte le operazioni.
 
-Ancora da sviluppare: touchscreen con cui il cliente inserisce il codice e avvia la giocata,
-assegnazione di premi diversi a piste diverse. Da verificare sulla macchina: la conferma
-di erogazione `aa 30 aa`.
+Ancora da sviluppare: strumenti per la hostess (erogazioni non riuscite da ritentare o consegnare a
+mano). Da verificare sulla macchina: la conferma di erogazione `aa 30 aa`; sul posto: rotazione e
+tocco del monitor.
 
 ## Tecnologie
 
@@ -100,13 +107,25 @@ npm run dev    # server con riavvio automatico su :8080 + Vite su :5173 (aprire 
 npm test       # test del server (usano database in memoria, mai quello reale)
 ```
 
-## API per touchscreen / servizio macchina
+## Touchscreen
+
+Il touchscreen è la pagina `/kiosk`, aperta da Chromium a schermo intero sul Raspberry (vedi
+"Avvio automatico"). Le sue API (`/api/kiosk/...`) rispondono solo alle connessioni locali del
+Raspberry oppure, per le prove da un altro computer, a chi ha fatto l'accesso al gestionale: in quel
+caso le giocate sono registrate con origine `touchscreen-prova`.
+
+Lo schermo è fuori servizio (e lo dice) se: non c'è un concorso in corso oggi, il piano vincite non è
+generato, l'orologio non è sincronizzato (NTP) o la macchina non è collegata.
+
+Copertina: scheda **Touchscreen** del concorso (MP4 H.264 verticale consigliato, massimo 500 MB);
+i file sono salvati in `data/media/`.
+
+## API per servizio macchina / dispositivi esterni
 
 Autenticazione con header `X-Api-Key: <PLAY_API_KEY di .env>`.
 
 - `POST /api/play` `{ "code": "123456" }` → `{ result: "win" | "lose" | "rejected", reason, playId, ... }`
 - `POST /api/plays/:id/delivery` `{ "status": "delivered" | "failed", "slot": "23" }`
 
-Sono la base della logica di gioco: verranno adattate quando sarà definita la modalità di ingaggio.
 
 Struttura e scelte tecniche: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

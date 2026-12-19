@@ -82,8 +82,22 @@ partirà dal touchscreen con l'inserimento del codice).
 - Con Node 26 su Raspberry, `serialport` non completa la lettura finché un altro evento non risveglia
   il ciclo di Node: il trasporto tiene un timer da 20 ms mentre la porta è aperta (test con `socat`).
 
+## Touchscreen (`web/src/kiosk/`, `server/src/services/kiosk.js`)
+
+- Seconda applicazione React (ingresso Vite `kiosk.html`) servita su `/kiosk`, disegnata a 1080×1920
+  e scalata in proporzione nei browser di prova.
+- Schermate: copertina → codice → attesa (≥ 3,2 s, un cerchio che si completa: niente rulli o
+  elementi da gioco d'azzardo) → vinto / non vinto / codice non valido / bloccato / errore → copertina.
+  Tempi: 3 minuti senza inserimento, 7 s dopo "non hai vinto", 9 s dopo l'erogazione, 60 s dopo un errore.
+- Lo stato (`GET /api/kiosk/state`) è interrogato ogni 5 s; contiene una revisione che cambia a ogni
+  riavvio del server e con "Ricarica schermo": la pagina si ricarica, mai durante una giocata.
+- `POST /api/kiosk/play` brucia il codice (stessa transazione della giocata) e avvia l'erogazione; il
+  touchscreen segue la consegna con `GET /api/kiosk/plays/:id`. Codice inesistente, usato o annullato
+  hanno la stessa risposta (`invalid`), così chi prova codici a caso non sa quali esistono.
+- Accesso: solo connessioni da 127.0.0.1 (il Chromium del Raspberry) o con sessione del gestionale.
+
 ## Da completare
 
 - Verifica sul campo della conferma `aa 30 aa` e dei tempi di erogazione.
-- Touchscreen con inserimento del codice di gioco (sviluppo dedicato).
-- Associazione premi ↔ piste e scorte per singola pista.
+- Strumenti per la hostess: ritentare un'erogazione non riuscita o segnarla consegnata a mano.
+- Prova sul posto di rotazione e tocco del monitor (`deploy/kiosk.env`).

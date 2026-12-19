@@ -35,5 +35,7 @@ export const config = {
   playApiKey: process.env.PLAY_API_KEY,
   secureCookies: process.env.SECURE_COOKIES === 'true',
   webDist: path.join(ROOT, 'web/dist'),
+  // Copertine dei concorsi per il touchscreen, accanto al database.
+  mediaDir: path.join(path.dirname(path.resolve(ROOT, process.env.DB_FILE || 'data/npgb.sqlite')), 'media'),
 };
 if (!config.sessionSecret || config.sessionSecret.length < 32) throw new Error('SESSION_SECRET mancante o troppo corto in .env');

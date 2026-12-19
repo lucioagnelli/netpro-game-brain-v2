@@ -3,6 +3,7 @@ import path from 'node:path';
 import express from 'express';
 import cookieSession from 'cookie-session';
 import { AppError } from './errors.js';
+import { logEvent } from './db.js';
 import { nowLocal, WEEKDAYS } from './time.js';
 import { createLiveHub } from './live.js';
 import { sendXlsx } from './excel.js';
@@ -16,6 +17,7 @@ import * as plays from './services/plays.js';
 import * as stats from './services/stats.js';
 import * as refill from './services/refill.js';
 import * as prizes from './services/prizes.js';
+import * as kiosk from './services/kiosk.js';
 import { listSerialPorts } from './machine/transports.js';
 
 const STATUS_IT = { draft: 'Bozza', scheduled: 'Programmato', running: 'In corso', ended: 'Concluso' };
@@ -25,10 +27,22 @@ const MOMENT_IT = { won: 'Vinto', due: 'In attesa di giocata', expired: 'Scaduto
 
 /**
  * Crea l'applicazione Express.
- * options: { db, sessionSecret, playApiKey, webDist, now, machine } — `now` è iniettabile per i test,
+ * options: { db, sessionSecret, playApiKey, webDist, mediaDir, now, machine, clockOk } — `now` è iniettabile per i test,
  * `machine` è il MachineController (comunicazione seriale); se assente le consegne restano manuali.
+ * `clockOk()` dice se l'orologio è sincronizzato: altrimenti il touchscreen resta fuori servizio.
  */
-export function createApp({ db, sessionSecret, playApiKey, webDist, now = nowLocal, secureCookies = false, machine: ctl = null }) {
+export function createApp({
+  db,
+  sessionSecret,
+  playApiKey,
+  webDist,
+  mediaDir,
+  now = nowLocal,
+  secureCookies = false,
+  machine: ctl = null,
+  clockOk = () => true,
+  kioskGuard = kiosk.createKioskGuard(),
+}) {
   const app = express();
   const live = createLiveHub();
   app.locals.live = live;
@@ -81,6 +95,53 @@ export function createApp({ db, sessionSecret, playApiKey, webDist, now = nowLoc
   });
   api.get('/auth/me', (req, res) => res.json({ user: req.session?.user ?? null }));
 
+  // ---------- Touchscreen (/kiosk) ----------
+  // Consentito al browser del Raspberry (connessione locale) e, per le prove, a un operatore che ha
+  // fatto l'accesso al gestionale. Da qualunque altro dispositivo in rete è rifiutato.
+  // La revisione cambia a ogni avvio del server e con "Ricarica schermo": il touchscreen si ricarica.
+  const kioskRev = { boot: Date.now().toString(36), n: 0 };
+  const kioskSeen = { at: null };
+  const isLocal = (req) => /^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress ?? '');
+  const kioskStateNow = () => kiosk.kioskState(db, now(), { machine: ctl?.status() ?? null, clockOk: clockOk() });
+  api.use('/kiosk', (req, res, next) => {
+    if (isLocal(req) || req.session?.user) return next();
+    res.status(403).json({ error: 'Il touchscreen funziona solo sul Raspberry, oppure dopo aver fatto l\'accesso al gestionale', code: 'KIOSK_FORBIDDEN' });
+  });
+  api.get('/kiosk/state', (req, res) => {
+    if (isLocal(req)) kioskSeen.at = now();
+    const st = kioskStateNow();
+    res.json({
+      ...st,
+      rev: `${kioskRev.boot}.${kioskRev.n}`,
+      local: isLocal(req),
+      locked: kioskGuard.lockedSeconds(),
+      delivery_timeout_s: Math.max(30, Math.ceil((ctl?.config?.ack_timeout_ms ?? 0) / 1000) + 20),
+    });
+  });
+  api.post('/kiosk/play', (req, res) => {
+    const st = kioskStateNow();
+    if (!st.ready) throw new AppError(st.message, { status: 409, code: st.reason });
+    const locked = kioskGuard.lockedSeconds();
+    if (locked) return res.status(429).json({ error: 'Troppi codici non validi', code: 'LOCKED', seconds: locked });
+    const r = plays.play(db, { code: req.body.code, source: isLocal(req) ? 'touchscreen' : 'touchscreen-prova' }, now());
+    changed('play', r.contestId);
+    if (r.result === 'rejected') {
+      const g = kioskGuard.fail();
+      if (g.locked) {
+        logEvent(db, { type: 'kiosk.locked', level: 'warn', actor: 'touchscreen', contestId: r.contestId, message: `Touchscreen bloccato per ${g.seconds} secondi dopo troppi codici non validi di seguito` }, now());
+      }
+      return res.json({ result: 'invalid', locked: g.locked ? g.seconds : 0 });
+    }
+    kioskGuard.reset();
+    if (r.result === 'win' && ctl) ctl.deliverWin(r.playId).catch((e) => console.error('Erogazione', e));
+    res.json({ result: r.result, playId: r.playId, prizeMode: r.prizeMode, prize: r.prizeMode === 'multi' ? r.prize?.name ?? null : null });
+  });
+  api.get('/kiosk/plays/:id', (req, res) => {
+    const p = db.prepare("SELECT id, result, delivery, slot_code FROM plays WHERE id = ? AND result = 'win'").get(Number(req.params.id));
+    if (!p) throw new AppError('Giocata non trovata', { status: 404, code: 'NOT_FOUND' });
+    res.json({ id: p.id, delivery: p.delivery, slot: p.slot_code });
+  });
+
   // ---------- API di gioco (dispositivo con chiave, oppure operatore autenticato) ----------
   api.post('/play', (req, res) => {
     const isDevice = deviceKeyOk(req, playApiKey);
@@ -108,6 +169,13 @@ export function createApp({ db, sessionSecret, playApiKey, webDist, now = nowLoc
   });
 
   api.get('/dashboard', (req, res) => res.json(stats.dashboard(db, now())));
+
+  // ---------- Touchscreen: stato e comandi dal gestionale ----------
+  api.get('/touchscreen', (req, res) => res.json({ ...kioskStateNow(), last_seen: kioskSeen.at, locked: kioskGuard.lockedSeconds() }));
+  api.post('/touchscreen/reload', (req, res) => {
+    kioskRev.n++;
+    res.json({ ok: true });
+  });
 
   // ---------- Macchina ----------
   api.get('/machine', (req, res) => res.json(machine.getMachine(db)));
@@ -155,7 +223,9 @@ export function createApp({ db, sessionSecret, playApiKey, webDist, now = nowLoc
     res.json(c);
   });
   api.delete('/contests/:id', (req, res) => {
+    const cover = contests.getContest(db, req.params.id, now()).cover_file;
     contests.deleteContest(db, req.params.id, actor(req), now());
+    if (cover && mediaDir) fs.rmSync(path.join(mediaDir, path.basename(cover)), { force: true });
     changed('contest', req.params.id);
     res.json({ ok: true });
   });
@@ -273,6 +343,28 @@ export function createApp({ db, sessionSecret, playApiKey, webDist, now = nowLoc
   prizeRoute('put', '/contests/:id/prizes/:prizeId', (req) => prizes.updatePrize(db, req.params.id, req.params.prizeId, req.body, actor(req), now()));
   prizeRoute('delete', '/contests/:id/prizes/:prizeId', (req) => prizes.deletePrize(db, req.params.id, req.params.prizeId, actor(req), now()));
 
+  // ---------- Touchscreen del concorso: copertina e impostazioni ----------
+  const needMedia = () => {
+    if (!mediaDir) throw new AppError('Cartella dei file multimediali non configurata', { status: 500 });
+    return mediaDir;
+  };
+  api.get('/contests/:id/kiosk', (req, res) => res.json(kiosk.getKioskSettings(db, req.params.id, now())));
+  api.put('/contests/:id/kiosk', (req, res) => {
+    const r = kiosk.updateKioskSettings(db, req.params.id, req.body, actor(req), now());
+    changed('kiosk', req.params.id);
+    res.json(r);
+  });
+  api.put('/contests/:id/kiosk/cover', async (req, res) => {
+    const r = await kiosk.saveCover(db, needMedia(), req.params.id, req, actor(req), now());
+    changed('kiosk', req.params.id);
+    res.json(r);
+  });
+  api.delete('/contests/:id/kiosk/cover', (req, res) => {
+    const r = kiosk.removeCover(db, needMedia(), req.params.id, actor(req), now());
+    changed('kiosk', req.params.id);
+    res.json(r);
+  });
+
   // ---------- Refill e carichi ----------
   api.get('/contests/:id/refill', (req, res) => res.json(refill.getRefill(db, req.params.id, now())));
   api.put('/contests/:id/refill', (req, res) => {
@@ -339,6 +431,9 @@ export function createApp({ db, sessionSecret, playApiKey, webDist, now = nowLoc
   api.use((req, res) => res.status(404).json({ error: 'Risorsa non trovata', code: 'NOT_FOUND' }));
   app.use('/api', api);
 
+  // Copertine del touchscreen: nomi casuali e mai riusati, quindi memorizzabili a lungo dal browser.
+  if (mediaDir) app.use('/media', express.static(mediaDir, { index: false, maxAge: '1y', immutable: true, fallthrough: false }));
+
   // ---------- Frontend React (build di produzione) ----------
   if (webDist && fs.existsSync(path.join(webDist, 'index.html'))) {
     app.use(express.static(webDist, { index: false, maxAge: '1y', immutable: true, setHeaders: noCacheHtml }));
@@ -358,6 +453,7 @@ export function createApp({ db, sessionSecret, playApiKey, webDist, now = nowLoc
   app.use((err, req, res, next) => {
     if (err instanceof AppError) return res.status(err.status).json({ error: err.message, code: err.code, details: err.details });
     if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'JSON non valido', code: 'INVALID' });
+    if (err.status >= 400 && err.status < 500) return res.status(err.status).json({ error: err.message, code: 'HTTP' }); // es. file non trovato
     console.error(err);
     if (res.headersSent) return res.end();
     res.status(500).json({ error: 'Errore interno del server', code: 'INTERNAL' });
