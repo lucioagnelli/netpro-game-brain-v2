@@ -181,7 +181,7 @@ export function confirmChallenge(db, { contestId, action, user, code, now, machi
     db.prepare('DELETE FROM contests WHERE id = ?').run(c.id);
     const message = `Concorso ${c.code} (${c.name}) eliminato con ${plays} giocate, ${imp.moments} momenti vincenti e ${imp.codes} codici`;
     logEvent(db, { type: 'contest.deleted', actor: user, level: 'warn', message: `Operazione straordinaria confermata con codice di controllo: ${message}`, data }, now);
-    return { ok: true, action, backup, message, cover: c.cover_file ?? null };
+    return { ok: true, action, backup, message, files: [c.cover_file, c.win_file, c.lose_file].filter(Boolean) };
   });
 }
 

@@ -5,6 +5,7 @@ import { useApi, useAction } from '../api.js';
 import { Section, StatCard, ConfirmModal } from '../components/ui.jsx';
 import { fmtNum } from '../format.js';
 import MachineComm from './MachineComm.jsx';
+import SlotTest from './SlotTest.jsx';
 import SlotGrid from '../components/SlotGrid.jsx';
 import SlotStockSection from '../components/SlotStockSection.jsx';
 
@@ -27,6 +28,7 @@ export default function Machine() {
       {/* key: il form si reinizializza solo dopo un salvataggio, non a ogni aggiornamento dei dati. */}
       <ConfigForm key={data.updated_at ?? 'new'} machine={data} />
       <MachineComm machine={data} />
+      <SlotTest machine={data} />
     </Stack>
   );
 }

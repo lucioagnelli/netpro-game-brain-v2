@@ -135,6 +135,25 @@ generato, l'orologio non è sincronizzato (NTP) o la macchina non è collegata.
 Copertina: scheda **Touchscreen** del concorso (MP4 H.264 verticale consigliato, massimo 500 MB);
 i file sono salvati in `data/media/`.
 
+Schermate **HAI VINTO** e **NON HAI VINTO**: per ogni concorso, generate dal touchscreen oppure video
+caricato (MP4 H.264 o WebM, al massimo 60 secondi, con audio). Con il video:
+- *non vinto*: a fine video si torna alla copertina;
+- *vinto*: sopra il video compaiono lo stato dell'erogazione e, con premi diversi per pista, il nome
+  del premio; si torna alla copertina a fine video e solo a premio erogato. Se l'erogazione fallisce
+  compare la schermata di errore.
+Se il video non si riesce a riprodurre, il touchscreen usa la schermata generata.
+
+Pagina attuale: il touchscreen del Raspberry segnala la pagina che sta mostrando (mai il codice
+digitato); la vedi nella scheda Touchscreen e, in tempo reale, nel monitoraggio remoto.
+
+## Test delle piste (laboratorio)
+
+Nella pagina **Macchina**: eroga le piste una dopo l'altra, in ordine (tutte le attive o quelle
+scelte), con pausa e numero di erogazioni per pista impostabili, e mostra per ogni pista se la
+macchina ha confermato. Si può avviare solo se non ci sono concorsi in corso, la modalità prova è
+spenta e la macchina è collegata; si ferma da solo se un concorso inizia. Le erogazioni del test non
+toccano scorte né statistiche: i prodotti vanno rimessi nelle piste.
+
 ## API per servizio macchina / dispositivi esterni
 
 Autenticazione con header `X-Api-Key: <PLAY_API_KEY di .env>`.

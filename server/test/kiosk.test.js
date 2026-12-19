@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { execFileSync } from 'node:child_process';
 import { openDb } from '../src/db.js';
 import { createApp } from '../src/app.js';
 import { createUser } from '../src/auth.js';
@@ -191,4 +192,65 @@ test('copertina: caricamento, servizio, sostituzione e rimozione', async () => {
   assert.ok(ts.last_seen);
   assert.equal((await call('POST', '/api/touchscreen/reload')).status, 200);
   assert.match((await call('GET', '/api/kiosk/state')).body.rev, /\.1$/);
+});
+
+/** Breve video MP4 H.264 verticale generato con ffmpeg (null se ffmpeg non è installato). */
+function mp4(seconds = 2) {
+  const out = path.join(os.tmpdir(), `npgb-test-${process.pid}-${seconds}.mp4`);
+  try {
+    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', `color=c=red:s=108x192:d=${seconds}`, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', out]);
+    const b = fs.readFileSync(out);
+    fs.rmSync(out, { force: true });
+    return b;
+  } catch {
+    return null;
+  }
+}
+
+test('schermate di esito: generate o video caricato; il touchscreen riceve il video', async () => {
+  await call('POST', '/api/auth/login', { username: 'admin', password: 'password123' });
+  const k = `/api/contests/${contest.id}/kiosk`;
+  let s = (await call('GET', k)).body;
+  assert.equal(s.win.mode, 'generated');
+  assert.equal(s.lose.mode, 'generated');
+  // Video senza file: rifiutato.
+  assert.equal((await call('PUT', k, { win_mode: 'video' })).status, 400);
+  // Solo video.
+  assert.equal((await call('PUT', `${k}/result/win`, png(), { 'content-type': 'image/png' })).status, 415);
+  const video = mp4();
+  if (!video) return; // ffmpeg non disponibile: il resto richiede un video vero
+  const up = await call('PUT', `${k}/result/win`, video, { 'content-type': 'video/mp4', 'x-file-name': 'vittoria.mp4' });
+  assert.equal(up.status, 200, JSON.stringify(up.body));
+  assert.equal(up.body.win.mode, 'video');
+  assert.equal(up.body.win.video.name, 'vittoria.mp4');
+  let st = (await call('GET', '/api/kiosk/state')).body;
+  assert.equal(st.contest.win.url, up.body.win.video.url);
+  assert.equal(st.contest.lose, null);
+  // Torna alla schermata generata senza perdere il video, poi di nuovo al video.
+  assert.equal((await call('PUT', k, { win_mode: 'generated' })).body.win.mode, 'generated');
+  assert.equal((await call('GET', '/api/kiosk/state')).body.contest.win, null);
+  assert.equal((await call('PUT', k, { win_mode: 'video' })).body.win.mode, 'video');
+  // Rimozione: file cancellato, schermata generata.
+  const del = await call('DELETE', `${k}/result/win`);
+  assert.equal(del.body.win.mode, 'generated');
+  assert.equal(del.body.win.video, null);
+  assert.equal((await call('GET', up.body.win.video.url)).status, 404);
+  // Video troppo lungo.
+  const long = mp4(61);
+  if (long) assert.match((await call('PUT', `${k}/result/lose`, long, { 'content-type': 'video/mp4' })).body.error, /troppo lungo/);
+});
+
+test('pagina attuale del touchscreen: segnalata dallo schermo, visibile nel gestionale', async () => {
+  await call('POST', '/api/auth/login', { username: 'admin', password: 'password123' });
+  await call('POST', '/api/kiosk/screen', { name: 'entry' });
+  let ts = (await call('GET', '/api/touchscreen')).body;
+  assert.equal(ts.screen.name, 'entry');
+  await call('POST', '/api/kiosk/screen', { name: 'win', delivery: 'pending', code: '123456' });
+  ts = (await call('GET', '/api/touchscreen')).body;
+  assert.deepEqual([ts.screen.name, ts.screen.detail], ['win', 'pending']);
+  assert.ok(!JSON.stringify(ts.screen).includes('123456')); // mai il codice digitato
+  await call('POST', '/api/kiosk/screen', { name: 'qualcosa' }); // pagina sconosciuta: ignorata
+  assert.equal((await call('GET', '/api/touchscreen')).body.screen.name, 'win');
+  await call('GET', '/api/kiosk/state?screen=cover');
+  assert.equal((await call('GET', '/api/touchscreen')).body.screen.name, 'cover');
 });

@@ -1,5 +1,28 @@
 import dayjs from 'dayjs';
 
+/** Pagine del touchscreen (stato in tempo reale). */
+export const KIOSK_SCREENS = {
+  boot: 'Avvio',
+  cover: 'Copertina',
+  entry: 'Inserimento del codice',
+  checking: 'Verifica della giocata',
+  invalid: 'Codice non valido',
+  locked: 'Bloccato (troppi codici errati)',
+  win: 'HAI VINTO',
+  lose: 'NON HAI VINTO',
+  error: 'Errore: rivolgersi al personale',
+  offline: 'Fuori servizio',
+};
+export function kioskScreenLabel(s) {
+  if (!s) return null;
+  let t = KIOSK_SCREENS[s.name] ?? s.name;
+  if (s.name === 'win') t += s.delivery === 'delivered' || s.detail === 'delivered' ? ' · premio erogato' : ' · erogazione in corso';
+  if (s.name === 'offline' && s.detail) t += ` · ${s.detail}`;
+  if (s.name === 'error' && s.detail === 'delivery') t = 'Errore di erogazione: rivolgersi al personale';
+  if (s.video) t += ' (video)';
+  return t;
+}
+
 export const WEEKDAYS = ['', 'Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'];
 export const WEEKDAYS_SHORT = ['', 'Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'];
 

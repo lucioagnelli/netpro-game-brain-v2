@@ -502,3 +502,27 @@ body.k-local * {
   font-weight: 700;
   letter-spacing: 0;
 }
+
+/* Video di esito (HAI VINTO / NON HAI VINTO) caricati dal gestionale */
+.k-result-video {
+  background: #000;
+}
+.k-video-band {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 48px 40px 64px;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.78), rgba(0, 0, 0, 0));
+  color: #fff;
+  text-align: center;
+}
+.k-video-prize {
+  font-size: 64px;
+  font-weight: 800;
+  margin-bottom: 16px;
+}
+.k-video-status {
+  font-size: 46px;
+  font-weight: 700;
+}

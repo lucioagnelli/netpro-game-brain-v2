@@ -218,10 +218,10 @@ export class MachineController extends EventEmitter {
   }
 
   /** Erogazione di prova di una pista (dalla pagina Macchina), senza giocata. */
-  testVend(code, actor) {
+  testVend(code, actor, { quiet = false } = {}) {
     return this.enqueue(async () => {
       const r = await this.runVend(code);
-      logEvent(this.db, { type: 'machine.test_vend', actor, level: 'warn', message: `Erogazione di prova pista ${code}: ${r.ok ? 'inviata' : 'non confermata'}${r.acked ? ' (conferma ricevuta)' : ''}` }, this.now());
+      if (!quiet) logEvent(this.db, { type: 'machine.test_vend', actor, level: 'warn', message: `Erogazione di prova pista ${code}: ${r.ok ? 'inviata' : 'non confermata'}${r.acked ? ' (conferma ricevuta)' : ''}` }, this.now());
       return r;
     });
   }

@@ -23,6 +23,7 @@ import * as system from './services/system.js';
 import * as service from './services/service.js';
 import { getTelemetryConfig, saveTelemetryConfig, resetSync } from './telemetry/publisher.js';
 import * as danger from './services/danger.js';
+import { SlotTest } from './machine/slottest.js';
 import { listSerialPorts } from './machine/transports.js';
 
 const STATUS_IT = { draft: 'Bozza', scheduled: 'Programmato', running: 'In corso', ended: 'Concluso' };
@@ -114,13 +115,29 @@ export function createApp({
   const isLocal = (req) => /^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress ?? '');
   const kioskStateNow = () => kiosk.kioskState(db, now(), { machine: ctl?.status() ?? null, clockOk: clockOk() });
   // Per il monitoraggio remoto: stato del touchscreen con l'ultimo contatto dello schermo.
-  app.locals.kioskInfo = () => ({ ...kioskStateNow(), last_seen: kioskSeen.at, locked: kioskGuard.lockedSeconds() });
+  app.locals.kioskInfo = () => ({ ...kioskStateNow(), last_seen: kioskSeen.at, locked: kioskGuard.lockedSeconds(), screen: kioskSeen.screen });
+  // Pagina mostrata ora dal touchscreen (solo lo schermo del Raspberry: i browser di prova non la cambiano).
+  // Mai il codice digitato: solo il nome della pagina.
+  const SCREENS = new Set(['boot', 'cover', 'entry', 'checking', 'invalid', 'locked', 'lose', 'win', 'error', 'offline']);
+  const setKioskScreen = (req, input) => {
+    if (!isLocal(req) || !SCREENS.has(input?.name)) return;
+    const detail = input.name === 'win' ? (['pending', 'delivered'].includes(input.delivery) ? input.delivery : null) : input.name === 'offline' || input.name === 'error' ? String(input.detail ?? '').slice(0, 200) || null : null;
+    const prev = kioskSeen.screen;
+    if (prev && prev.name === input.name && prev.detail === detail) return;
+    kioskSeen.screen = { name: input.name, detail, video: !!input.video, since: now() };
+    live.emit('kiosk-screen', {});
+  };
   api.use('/kiosk', (req, res, next) => {
     if (isLocal(req) || req.session?.user) return next();
     res.status(403).json({ error: 'Il touchscreen funziona solo sul Raspberry, oppure dopo aver fatto l\'accesso al gestionale', code: 'KIOSK_FORBIDDEN' });
   });
+  api.post('/kiosk/screen', (req, res) => {
+    setKioskScreen(req, req.body);
+    res.json({ ok: true });
+  });
   api.get('/kiosk/state', (req, res) => {
     if (isLocal(req)) kioskSeen.at = now();
+    if (req.query.screen) setKioskScreen(req, { name: String(req.query.screen), delivery: req.query.delivery, detail: req.query.detail, video: req.query.video === '1' });
     const st = kioskStateNow();
     res.json({
       ...st,
@@ -223,7 +240,7 @@ export function createApp({
   });
 
   // ---------- Touchscreen: stato e comandi dal gestionale ----------
-  api.get('/touchscreen', (req, res) => res.json({ ...kioskStateNow(), last_seen: kioskSeen.at, locked: kioskGuard.lockedSeconds() }));
+  api.get('/touchscreen', (req, res) => res.json(app.locals.kioskInfo()));
   api.post('/touchscreen/reload', (req, res) => {
     kioskRev.n++;
     res.json({ ok: true });
@@ -289,6 +306,17 @@ export function createApp({
     await machineCtl().restart();
     res.json(ctl.status());
   });
+  // Test di laboratorio: erogazione sequenziale delle piste (solo senza concorsi in corso).
+  const slotTest = ctl ? new SlotTest({ db, now, ctl, onChange: () => live.emit('slot-test', {}) }) : null;
+  app.locals.slotTest = slotTest;
+  const needSlotTest = () => {
+    if (!slotTest) throw new AppError('Macchina non disponibile', { status: 503 });
+    return slotTest;
+  };
+  api.get('/machine/slot-test', (req, res) => res.json(needSlotTest().info()));
+  api.post('/machine/slot-test', (req, res) => res.json(needSlotTest().start(req.body ?? {}, actor(req))));
+  api.post('/machine/slot-test/stop', (req, res) => res.json(needSlotTest().stop(actor(req))));
+
   api.post('/machine/test/vend', async (req, res) => {
     const code = String(req.body.code ?? '');
     if (!db.prepare('SELECT 1 FROM machine_slots WHERE code = ?').get(code)) throw new AppError(`Pista ${code} inesistente`);
@@ -325,7 +353,7 @@ export function createApp({
   });
   api.post('/contests/:id/danger/:action/confirm', (req, res) => {
     const r = danger.confirmChallenge(db, { contestId: req.params.id, action: req.params.action, user: actor(req), code: req.body?.code, now: now(), machine: ctl, backupDir });
-    if (r.cover && mediaDir) fs.rmSync(path.join(mediaDir, path.basename(r.cover)), { force: true });
+    for (const f of r.files ?? []) if (mediaDir) fs.rmSync(path.join(mediaDir, path.basename(f)), { force: true });
     changed('contest', req.params.id);
     changed('plan', req.params.id);
     res.json(r);
@@ -457,6 +485,16 @@ export function createApp({
   });
   api.put('/contests/:id/kiosk/cover', async (req, res) => {
     const r = await kiosk.saveCover(db, needMedia(), req.params.id, req, actor(req), now());
+    changed('kiosk', req.params.id);
+    res.json(r);
+  });
+  api.put('/contests/:id/kiosk/result/:kind', async (req, res) => {
+    const r = await kiosk.saveResultVideo(db, needMedia(), req.params.id, req.params.kind, req, actor(req), now());
+    changed('kiosk', req.params.id);
+    res.json(r);
+  });
+  api.delete('/contests/:id/kiosk/result/:kind', (req, res) => {
+    const r = kiosk.removeResultVideo(db, needMedia(), req.params.id, req.params.kind, actor(req), now());
     changed('kiosk', req.params.id);
     res.json(r);
   });

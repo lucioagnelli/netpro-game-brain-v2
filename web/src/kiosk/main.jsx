@@ -12,6 +12,8 @@ const ENTRY_TIMEOUT_MS = 3 * 60_000; // senza inserimento si torna alla copertin
 const LOSE_MS = 7000;
 const WIN_DONE_MS = 9000; // dopo l'erogazione
 const ERROR_MS = 60_000;
+const VIDEO_MAX_MS = 65_000; // un video di esito non può tenere occupato lo schermo oltre questo tempo
+const AFTER_VIDEO_MS = 2500; // dopo la fine del video di vincita (premio già erogato)
 const POLL_MS = 5000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -64,7 +66,9 @@ function Kiosk() {
   const refresh = useCallback(async () => {
     const idle = ['boot', 'cover', 'offline'].includes(screenRef.current.name);
     try {
-      const st = await call('/api/kiosk/state');
+      const cur0 = screenRef.current;
+      const q = new URLSearchParams({ screen: cur0.name, ...(cur0.delivery ? { delivery: cur0.delivery } : {}) });
+      const st = await call(`/api/kiosk/state?${q}`);
       if (firstRev.current == null) firstRev.current = st.rev;
       // Server riavviato o "Ricarica schermo" dal gestionale: si ricarica, ma mai durante una giocata.
       if (st.rev !== firstRev.current && idle) return window.location.reload();
@@ -85,6 +89,14 @@ function Kiosk() {
     return () => clearInterval(t);
   }, [refresh]);
 
+  // ---------- Pagina attuale verso il server (per gestionale e monitoraggio), mai il codice digitato ----------
+  const videoOf = (name) => (name === 'win' ? state?.contest?.win : name === 'lose' ? state?.contest?.lose : null);
+  useEffect(() => {
+    const body = { name: screen.name, delivery: screen.delivery, detail: screen.name === 'offline' ? screen.message : screen.name === 'error' ? screen.kind : undefined, video: !!videoOf(screen.name) && !screen.videoFailed };
+    call('/api/kiosk/screen', body).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen.name, screen.delivery, screen.message, screen.kind, screen.videoFailed]);
+
   // Cursore nascosto solo sul touchscreen vero (non nel browser di prova).
   useEffect(() => {
     document.body.classList.toggle('k-local', !!state?.local);
@@ -92,6 +104,20 @@ function Kiosk() {
 
   // ---------- Timer delle schermate ----------
   useEffect(() => {
+    const withVideo = (screen.name === 'win' || screen.name === 'lose') && !!videoOf(screen.name) && !screen.videoFailed;
+    if (withVideo) {
+      // Video di esito: si torna alla copertina a fine video (vincita: anche a premio erogato).
+      const ended = screen.videoEnded || Date.now() - screen.at > VIDEO_MAX_MS;
+      if (screen.name === 'lose') {
+        const t = setTimeout(toCover, ended ? 0 : Math.max(0, VIDEO_MAX_MS - (Date.now() - screen.at)));
+        return () => clearTimeout(t);
+      }
+      if (screen.delivery === 'delivered') {
+        const t = setTimeout(toCover, ended ? AFTER_VIDEO_MS : Math.max(0, VIDEO_MAX_MS - (Date.now() - screen.at)));
+        return () => clearTimeout(t);
+      }
+      return undefined;
+    }
     const after = { entry: ENTRY_TIMEOUT_MS, invalid: ENTRY_TIMEOUT_MS, lose: LOSE_MS, error: ERROR_MS }[screen.name];
     if (screen.name === 'win' && screen.delivery === 'delivered') {
       const t = setTimeout(toCover, WIN_DONE_MS);
@@ -104,7 +130,8 @@ function Kiosk() {
     if (!after) return undefined;
     const t = setTimeout(toCover, after);
     return () => clearTimeout(t);
-  }, [screen, code, toCover]); // `code`: ogni tasto premuto fa ripartire i 3 minuti
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen, code, toCover, state?.contest?.win?.url, state?.contest?.lose?.url]); // `code`: ogni tasto premuto fa ripartire i 3 minuti
 
   // ---------- Erogazione: si segue lo stato della consegna ----------
   useEffect(() => {
@@ -174,8 +201,24 @@ function Kiosk() {
         {screen.name === 'checking' && <Checking />}
         {screen.name === 'invalid' && <Invalid entered={screen.entered} onRetry={() => go('entry')} />}
         {screen.name === 'locked' && <Locked seconds={screen.seconds} at={screen.at} />}
-        {screen.name === 'lose' && <Lose onTap={toCover} />}
-        {screen.name === 'win' && <Win multi={contest?.prize_mode === 'multi'} prize={screen.prize} delivered={screen.delivery === 'delivered'} />}
+        {screen.name === 'lose' &&
+          (contest?.lose && !screen.videoFailed ? (
+            <ResultVideo url={contest.lose.url} onEnded={() => setScreen((s) => ({ ...s, videoEnded: true }))} onError={() => setScreen((s) => ({ ...s, videoFailed: true }))} />
+          ) : (
+            <Lose onTap={toCover} />
+          ))}
+        {screen.name === 'win' &&
+          (contest?.win && !screen.videoFailed ? (
+            <ResultVideo url={contest.win.url} onEnded={() => setScreen((s) => ({ ...s, videoEnded: true }))} onError={() => setScreen((s) => ({ ...s, videoFailed: true }))}>
+              <div className="k-video-band">
+                {contest?.prize_mode === 'multi' && screen.prize && <div className="k-video-prize">Hai vinto «{screen.prize}»</div>}
+                <div className="k-video-status">{screen.delivery === 'delivered' ? 'Ritira il tuo premio ↓' : 'Il premio sta per essere erogato…'}</div>
+              </div>
+            </ResultVideo>
+          ) : (
+            <Win multi={contest?.prize_mode === 'multi'} prize={screen.prize} delivered={screen.delivery === 'delivered'} />
+          ))}
+        <Preload urls={[contest?.win?.url, contest?.lose?.url]} />
         {screen.name === 'error' && <ErrorScreen kind={screen.kind} playId={screen.playId} />}
         {state?.test && (
           <div className="k-test">
@@ -364,6 +407,27 @@ function Locked({ seconds, at }) {
         <br />
         oppure rivolgerti al personale.
       </div>
+    </div>
+  );
+}
+
+/** Video di esito caricato dal gestionale (con audio: il giocatore ha appena toccato lo schermo). */
+function ResultVideo({ url, onEnded, onError, children }) {
+  return (
+    <div className="k-screen k-result-video">
+      <video className="k-media" src={url} autoPlay playsInline preload="auto" onEnded={onEnded} onError={onError} />
+      {children}
+    </div>
+  );
+}
+
+/** Tiene in cache i video di esito, così partono subito dopo l'attesa. */
+function Preload({ urls }) {
+  return (
+    <div style={{ display: 'none' }} aria-hidden>
+      {urls.filter(Boolean).map((u) => (
+        <video key={u} src={u} preload="auto" muted />
+      ))}
     </div>
   );
 }

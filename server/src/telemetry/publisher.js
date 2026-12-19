@@ -269,8 +269,8 @@ export class Telemetry extends EventEmitter {
   /** Chiamato a ogni modifica nel gestionale (giocata, consegna, stato macchina...). */
   notify(type) {
     if (!this.client?.connected) return;
-    if (type === 'machine-log' || type === 'telemetry') return;
-    if (type === 'machine-status' || type === 'machine') {
+    if (type === 'machine-log' || type === 'telemetry' || type === 'slot-test') return;
+    if (type === 'machine-status' || type === 'machine' || type === 'kiosk-screen') {
       if (this.statusTimer) return;
       const wait = Math.max(0, STATUS_THROTTLE_MS - (Date.now() - this.lastStatusAt));
       this.statusTimer = setTimeout(() => {

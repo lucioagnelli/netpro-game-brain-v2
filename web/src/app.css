@@ -195,3 +195,11 @@ body {
   font-weight: 700;
   text-align: center;
 }
+
+.kiosk-preview-win {
+  background: radial-gradient(circle at 50% 35%, #d6336c 0%, #862e9c 45%, #2b1a5a 100%);
+}
+
+.kiosk-preview-lose {
+  background: radial-gradient(circle at 50% 35%, #2b3a6b 0%, #0b1020 75%);
+}
