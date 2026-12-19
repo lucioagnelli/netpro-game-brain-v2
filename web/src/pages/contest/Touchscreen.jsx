@@ -186,12 +186,21 @@ export default function Touchscreen({ contest }) {
                     ? 'Questo concorso è concluso: il touchscreen mostra solo il concorso in corso.'
                     : `Il touchscreen mostra il concorso in corso oggi: questo comparirà dal ${fmtDate(contest.start_date)}.`}
               </Alert>
-              {ts.screen && (
-                <Text size="sm">
-                  Pagina attuale: <b>{kioskScreenLabel(ts.screen)}</b>
+              <Text size="sm">
+                Pagina attuale dello schermo del Raspberry: <b>{ts.screen ? kioskScreenLabel(ts.screen) : 'nessun dato'}</b>
+                {ts.screen && (
                   <Text span size="xs" c="dimmed">
                     {' '}
                     dalle {ts.screen.since?.slice(11, 19)}
+                  </Text>
+                )}
+              </Text>
+              {ts.remote_screen && (
+                <Text size="sm">
+                  Browser di prova aperto: <b>{kioskScreenLabel(ts.remote_screen)}</b>
+                  <Text span size="xs" c="dimmed">
+                    {' '}
+                    dalle {ts.remote_screen.since?.slice(11, 19)}
                   </Text>
                 </Text>
               )}

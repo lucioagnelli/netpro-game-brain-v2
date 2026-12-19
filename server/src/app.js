@@ -115,18 +115,38 @@ export function createApp({
   const isLocal = (req) => /^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress ?? '');
   const kioskStateNow = () => kiosk.kioskState(db, now(), { machine: ctl?.status() ?? null, clockOk: clockOk() });
   // Per il monitoraggio remoto: stato del touchscreen con l'ultimo contatto dello schermo.
-  app.locals.kioskInfo = () => ({ ...kioskStateNow(), last_seen: kioskSeen.at, locked: kioskGuard.lockedSeconds(), screen: kioskSeen.screen });
-  // Pagina mostrata ora dal touchscreen (solo lo schermo del Raspberry: i browser di prova non la cambiano).
+  // Pagina attuale: dello schermo del Raspberry e, separata, dell'ultimo browser di prova (da un altro
+  // dispositivo, dopo l'accesso al gestionale). Il browser di prova vale finché continua a
+  // interrogare il server (ogni 5 s); chiusa la scheda sparisce dopo REMOTE_TTL_MS.
   // Mai il codice digitato: solo il nome della pagina.
+  const REMOTE_TTL_MS = 20_000;
+  const remoteScreen = () => (kioskSeen.remote && Date.now() - kioskSeen.remote.seen < REMOTE_TTL_MS ? kioskSeen.remote.screen : null);
+  app.locals.kioskInfo = () => ({ ...kioskStateNow(), last_seen: kioskSeen.at, locked: kioskGuard.lockedSeconds(), screen: kioskSeen.screen ?? null, remote_screen: remoteScreen() });
   const SCREENS = new Set(['boot', 'cover', 'entry', 'checking', 'invalid', 'locked', 'lose', 'win', 'error', 'offline']);
   const setKioskScreen = (req, input) => {
-    if (!isLocal(req) || !SCREENS.has(input?.name)) return;
+    const local = isLocal(req);
+    if (!local) {
+      const wasShown = !!remoteScreen();
+      kioskSeen.remote = { screen: kioskSeen.remote?.screen ?? null, seen: Date.now() };
+      if (!wasShown && kioskSeen.remote.screen) live.emit('kiosk-screen', {});
+    }
+    if (!SCREENS.has(input?.name)) return;
     const detail = input.name === 'win' ? (['pending', 'delivered'].includes(input.delivery) ? input.delivery : null) : input.name === 'offline' || input.name === 'error' ? String(input.detail ?? '').slice(0, 200) || null : null;
-    const prev = kioskSeen.screen;
+    const prev = local ? kioskSeen.screen : kioskSeen.remote.screen;
     if (prev && prev.name === input.name && prev.detail === detail) return;
-    kioskSeen.screen = { name: input.name, detail, video: !!input.video, since: now() };
+    const screen = { name: input.name, detail, video: !!input.video, since: now() };
+    if (local) kioskSeen.screen = screen;
+    else kioskSeen.remote.screen = screen;
     live.emit('kiosk-screen', {});
   };
+  // Browser di prova chiuso: lo si toglie (gestionale e monitoraggio aggiornati).
+  const remoteTimer = setInterval(() => {
+    if (kioskSeen.remote?.screen && !remoteScreen()) {
+      kioskSeen.remote = null;
+      live.emit('kiosk-screen', {});
+    }
+  }, 5000);
+  remoteTimer.unref();
   api.use('/kiosk', (req, res, next) => {
     if (isLocal(req) || req.session?.user) return next();
     res.status(403).json({ error: 'Il touchscreen funziona solo sul Raspberry, oppure dopo aver fatto l\'accesso al gestionale', code: 'KIOSK_FORBIDDEN' });
@@ -137,7 +157,7 @@ export function createApp({
   });
   api.get('/kiosk/state', (req, res) => {
     if (isLocal(req)) kioskSeen.at = now();
-    if (req.query.screen) setKioskScreen(req, { name: String(req.query.screen), delivery: req.query.delivery, detail: req.query.detail, video: req.query.video === '1' });
+    if (req.query.screen || !isLocal(req)) setKioskScreen(req, { name: String(req.query.screen ?? ''), delivery: req.query.delivery, detail: req.query.detail, video: req.query.video === '1' });
     const st = kioskStateNow();
     res.json({
       ...st,
