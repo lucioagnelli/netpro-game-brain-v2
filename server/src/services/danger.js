@@ -43,6 +43,7 @@ export function impact(db, contestId, now) {
   );
   const moments = one('SELECT COUNT(*) AS total, SUM(play_id IS NOT NULL) AS won FROM winning_moments WHERE contest_id = ?');
   const codes = one("SELECT COUNT(*) AS total, SUM(status = 'used') AS used FROM codes WHERE contest_id = ?");
+  const loads = one('SELECT COUNT(*) AS n, COALESCE(SUM(quantity), 0) AS pieces FROM stock_loads WHERE contest_id = ?');
   const today = dayOf(now);
   return {
     contest: { id: c.id, code: c.code, name: c.name, status: c.status, start_date: c.start_date, end_date: c.end_date, total_prizes: c.total_prizes },
@@ -62,6 +63,8 @@ export function impact(db, contestId, now) {
     remaining_prizes: c.total_prizes - (moments.won ?? 0),
     codes: codes.total ?? 0,
     codes_used: codes.used ?? 0,
+    loads: loads.n,
+    loaded_pieces: loads.pieces,
     test_mode: getTestMode(db, now).contest_id === c.id,
     fingerprint: `${plays.plays}|${plays.max_id}|${moments.won ?? 0}|${moments.total ?? 0}|${c.updated_at}|${c.plan_generated_at ?? ''}`,
   };
@@ -90,7 +93,7 @@ export function createChallenge(db, { contestId, action, user, options = {}, now
   precheck(action, imp);
   checkMachine(machine, imp, action);
   const code = Array.from({ length: 6 }, () => ALPHABET[crypto.randomInt(ALPHABET.length)]).join('');
-  const opts = action === 'reset' ? { free_codes: options.free_codes !== false } : {};
+  const opts = action === 'reset' ? { free_codes: options.free_codes !== false, clear_loads: options.clear_loads !== false } : {};
   challenges.set(keyOf(user, imp.contest.id, action), { code, expires: Date.now() + TTL_MS, tries: 0, fingerprint: imp.fingerprint, options: opts });
   const { fingerprint, ...shown } = imp;
   return { action, label: ACTIONS[action], code, expires_in_s: TTL_MS / 1000, options: opts, impact: shown };
@@ -165,9 +168,10 @@ export function confirmChallenge(db, { contestId, action, user, code, now, machi
       const freed = ch.options.free_codes
         ? db.prepare("UPDATE codes SET status = 'available', used_at = NULL, play_id = NULL WHERE contest_id = ? AND status = 'used'").run(c.id).changes
         : 0;
+      const loads = ch.options.clear_loads ? db.prepare('DELETE FROM stock_loads WHERE contest_id = ?').run(c.id).changes : 0;
       db.prepare('UPDATE contests SET plan_generated_at = NULL, updated_at = ? WHERE id = ?').run(now, c.id);
-      const message = `Concorso ${c.code} azzerato: eliminate ${plays} giocate e il piano vincite (${imp.moments} momenti)${freed ? `, ${freed} codici usati tornati validi` : ''}`;
-      logEvent(db, { type: 'contest.reset', actor: user, contestId: c.id, level: 'warn', message: `Operazione straordinaria confermata con codice di controllo: ${message}`, data: { ...data, freed } }, now);
+      const message = `Concorso ${c.code} azzerato: eliminate ${plays} giocate e il piano vincite (${imp.moments} momenti)${freed ? `, ${freed} codici usati tornati validi` : ''}${loads ? `, ${loads} carichi eliminati (scorte da registrare di nuovo)` : ''}`;
+      logEvent(db, { type: 'contest.reset', actor: user, contestId: c.id, level: 'warn', message: `Operazione straordinaria confermata con codice di controllo: ${message}`, data: { ...data, freed, loads } }, now);
       return { ok: true, action, backup, message };
     }
     // delete

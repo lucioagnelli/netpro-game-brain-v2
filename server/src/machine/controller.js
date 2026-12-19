@@ -3,6 +3,7 @@ import { logEvent } from '../db.js';
 import { AppError } from '../errors.js';
 import { setDelivery } from '../services/plays.js';
 import { setServiceDelivery } from '../services/service.js';
+import { pickSlotByStock } from '../services/slotstock.js';
 import { encodeVend, hex, ADIMAC_ACK } from './protocol.js';
 import { serialTransport, simulatedAdimac } from './transports.js';
 
@@ -11,26 +12,11 @@ const LOG_SIZE = 400;
 
 /**
  * Pista da cui erogare un premio: tra le piste attive che contengono quel premio (tutte, con il premio
- * unico), quella con più pezzi stimati (capienza − erogazioni dall'ultimo carico/refill di quel premio);
- * a parità, quella usata meno di recente. Così le piste dello stesso premio si svuotano in modo uniforme.
+ * unico), quella con più pezzi secondo le scorte ricostruite da carichi e vincite; a parità, quella usata
+ * meno di recente. Così le piste dello stesso premio si svuotano in modo uniforme.
  */
 export function pickSlot(db, contestId, prizeId = null) {
-  const contest = db.prepare('SELECT id, prize_mode FROM contests WHERE id = ?').get(contestId);
-  const multi = contest?.prize_mode === 'multi' && prizeId != null;
-  const sinceSql = multi
-    ? "SELECT MAX(at) AS at FROM stock_loads WHERE contest_id = ? AND prize_id = ? AND kind IN ('load', 'refill')"
-    : "SELECT MAX(at) AS at FROM stock_loads WHERE contest_id = ? AND kind IN ('load', 'refill')";
-  const since = (multi ? db.prepare(sinceSql).get(contestId, prizeId) : db.prepare(sinceSql).get(contestId))?.at ?? '';
-  const join = multi ? 'JOIN prize_slots ps ON ps.contest_id = :contest AND ps.prize_id = :prize AND ps.row_idx = s.row_idx AND ps.col_idx = s.col_idx' : '';
-  const sql = `SELECT s.*, s.capacity - COALESCE(v.n, 0) AS estimated
-       FROM machine_slots s ${join}
-       LEFT JOIN (SELECT slot_code, COUNT(*) AS n FROM plays
-                   WHERE contest_id = :contest AND result = 'win' AND delivery IN ('pending', 'delivered')
-                     AND slot_code IS NOT NULL AND played_at >= :since GROUP BY slot_code) v ON v.slot_code = s.code
-      WHERE s.enabled = 1 AND s.capacity > 0
-      ORDER BY estimated DESC, s.last_vend_at IS NOT NULL, s.last_vend_at, s.row_idx, s.col_idx
-      LIMIT 1`;
-  return db.prepare(sql).get(multi ? { contest: contestId, prize: prizeId, since } : { contest: contestId, since }) ?? null;
+  return pickSlotByStock(db, contestId, prizeId);
 }
 
 /**

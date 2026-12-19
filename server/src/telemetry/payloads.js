@@ -228,6 +228,7 @@ export function slotsPayload(db, now) {
     rows: m.rows,
     cols: m.cols,
     tracked: st?.tracked ?? false,
+    untracked: st?.untracked ?? 0,
     totals: st?.totals ?? null,
     slots: m.slots.map((s) => {
       const x = byId.get(s.id);

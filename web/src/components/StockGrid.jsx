@@ -37,6 +37,17 @@ export default function StockGrid({ rows, cols, slots }) {
             <div className="stk-row">R{r + 1}</div>
             {Array.from({ length: cols }, (_, c) => {
               const s = at.get(`${r + 1}-${c + 1}`);
+              if (s?.used && s.stock == null) {
+                return (
+                  <div key={c} className="stk-slot stk-unknown" title={`Pista ${s.code}${s.prize ? ` · ${s.prize.name}` : ''}: scorta non registrata (capienza ${s.capacity})`}>
+                    <div className="stk-code">{s.code}</div>
+                    <div className="stk-num">
+                      ?<span>/{s.capacity}</span>
+                    </div>
+                    {s.prize && <div className="stk-prize">{s.prize.name}</div>}
+                  </div>
+                );
+              }
               if (!s || !s.used || s.stock == null) {
                 return (
                   <div key={c} className="stk-slot stk-off" title={s ? `Pista ${s.code}: non usata` : ''}>

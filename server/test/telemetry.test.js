@@ -100,7 +100,9 @@ test('invio: stato, statistiche, giocate con le consegne; nulla si perde se la r
   const slots = f.sent.find((m) => m.topic.endsWith('/slots')).payload;
   assert.equal(slots.contest.name, 'Tele');
   assert.equal(slots.slots.length, slots.rows * slots.cols);
-  assert.ok(slots.slots.some((x) => x.used && x.stock === x.cap));
+  // Nessun carico registrato: piste usate con scorta non nota.
+  assert.equal(slots.tracked, false);
+  assert.ok(slots.slots.some((x) => x.used && x.stock === null));
   assert.ok(topics.some((x) => x.startsWith('npgb/v1/m-abc123/stats/')));
   const status = f.sent.find((m) => m.topic.endsWith('/status')).payload;
   assert.equal(status.contest.name, 'Tele');

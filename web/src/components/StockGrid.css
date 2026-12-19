@@ -97,6 +97,13 @@
   color: #7d8494;
 }
 
+.stk-unknown {
+  background: #eef0f4;
+  border-style: dashed;
+  border-color: #a4abba;
+  color: #6b7385;
+}
+
 .stk-legend {
   display: flex;
   align-items: center;

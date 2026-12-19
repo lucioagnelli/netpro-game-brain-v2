@@ -32,17 +32,25 @@ function winAndDeliver(db, c, code, prizeId = null) {
   return slot;
 }
 
-test('premio unico: premi rimasti per pista, piste svuotate in modo uniforme, refill = piste piene', () => {
+test('premio unico: scorte dai carichi reali, piste svuotate in modo uniforme, refill fino alla capienza', () => {
   const { db, c, codes } = setup();
   generatePlan(db, c.id, 'test', T0);
   const m = getMachine(db);
   const cap = m.summary.capacity;
   let s = slotStock(db, c.id);
+  // Nessun carico registrato: scorta non nota.
   assert.equal(s.tracked, false);
-  assert.equal(s.totals.stock, cap);
-  assert.ok(s.slots.filter((x) => x.used).every((x) => x.stock === x.capacity));
+  assert.equal(s.untracked, m.summary.enabled);
+  assert.ok(s.slots.filter((x) => x.used).every((x) => x.stock === null));
 
-  addStockLoad(db, c.id, { kind: 'load', quantity: cap }, 'test', '2027-01-04 08:00:00');
+  // Carico parziale: 1 pezzo per pista (non "piene").
+  addStockLoad(db, c.id, { kind: 'load', quantity: m.summary.enabled }, 'test', '2027-01-04 07:00:00');
+  s = slotStock(db, c.id);
+  assert.equal(s.tracked, true);
+  assert.equal(s.totals.stock, m.summary.enabled);
+  assert.ok(s.slots.filter((x) => x.used).every((x) => x.stock === 1));
+  // Refill fino alla capienza.
+  addStockLoad(db, c.id, { kind: 'refill', quantity: cap - m.summary.enabled }, 'test', '2027-01-04 08:00:00');
   for (let i = 0; i < 12; i++) winAndDeliver(db, c, codes[i]);
   s = slotStock(db, c.id);
   assert.equal(s.tracked, true);
@@ -67,6 +75,8 @@ test('premi per pista: solo le piste assegnate, ognuna col suo premio', () => {
   const ids = m.slots.slice(0, 3).map((x) => x.id);
   assignSlots(db, c.id, { prizeId, slotIds: ids }, 'test', T0);
   generatePlan(db, c.id, 'test', T0);
+  const cap3 = m.slots.slice(0, 3).reduce((n, x) => n + x.capacity, 0);
+  addStockLoad(db, c.id, { kind: 'load', quantity: cap3, prize_id: prizeId }, 'test', '2027-01-04 07:00:00');
   for (let i = 0; i < 4; i++) winAndDeliver(db, c, codes[i], prizeId);
   const s = slotStock(db, c.id);
   const used = s.slots.filter((x) => x.used);

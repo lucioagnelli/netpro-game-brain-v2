@@ -31,7 +31,9 @@ export const DANGER = {
       `${fmtNum(i.plays)} giocate eliminate (${fmtNum(i.wins)} vincite, ${fmtNum(i.delivered)} premi erogati)`,
       `Piano vincite eliminato (${fmtNum(i.moments)} momenti)`,
       o.free_codes ? `${fmtNum(i.codes_used)} codici usati tornano validi` : `I ${fmtNum(i.codes_used)} codici usati restano bruciati`,
-      'Le scorte delle piste vengono ricalcolate senza le giocate eliminate: registra un carico se rimetti i premi nella macchina',
+      o.clear_loads
+        ? `${fmtNum(i.loads)} carichi registrati eliminati: le piste risulteranno "da registrare" finché non registri il carico iniziale`
+        : 'I carichi restano: i premi erogati nelle giocate eliminate risulteranno di nuovo nelle piste',
     ],
   },
   delete: {
@@ -91,6 +93,7 @@ export function DangerModal({ contest, action, onClose }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [freeCodes, setFreeCodes] = useState(true);
+  const [clearLoads, setClearLoads] = useState(true);
   const [ch, setCh] = useState(null);
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
@@ -104,6 +107,7 @@ export function DangerModal({ contest, action, onClose }) {
     setTyped('');
     setError(null);
     setFreeCodes(true);
+    setClearLoads(true);
   }, [action]);
   useEffect(() => {
     if (!ch) return undefined;
@@ -117,7 +121,7 @@ export function DangerModal({ contest, action, onClose }) {
     setBusy(true);
     setError(null);
     try {
-      setCh(await api(`/contests/${id}/danger/${action}/challenge`, { method: 'POST', body: { free_codes: freeCodes } }));
+      setCh(await api(`/contests/${id}/danger/${action}/challenge`, { method: 'POST', body: { free_codes: freeCodes, clear_loads: clearLoads } }));
       setTyped('');
     } catch (e) {
       setError(e.message);
@@ -157,7 +161,14 @@ export function DangerModal({ contest, action, onClose }) {
             {d.description}
           </Text>
           {action === 'reset' && !ch && (
-            <Checkbox label="I codici già usati tornano validi (consigliato per le demo)" checked={freeCodes} onChange={(e) => setFreeCodes(e.currentTarget.checked)} />
+            <Stack gap="xs">
+              <Checkbox label="I codici già usati tornano validi (consigliato per le demo)" checked={freeCodes} onChange={(e) => setFreeCodes(e.currentTarget.checked)} />
+              <Checkbox
+                label="Elimina anche i carichi registrati: le scorte delle piste andranno registrate di nuovo con un carico iniziale"
+                checked={clearLoads}
+                onChange={(e) => setClearLoads(e.currentTarget.checked)}
+              />
+            </Stack>
           )}
           {error && (
             <Alert color="red" icon={<IconAlertTriangle size={16} />}>

@@ -111,7 +111,7 @@ test('più vincite contemporanee: erogate una alla volta, su piste diverse e bil
   await ctl.stop();
 });
 
-test('scelta pista: stima dei pezzi dall\'ultimo refill, piste disattivate escluse', () => {
+test('scelta pista: la più carica secondo carichi e vincite, piste disattivate escluse', () => {
   const db = openDb(':memory:');
   getMachine(db);
   updateMachine(db, { ...getMachine(db), rows: 1, cols: 3 }, 'test', T0);
@@ -120,10 +120,14 @@ test('scelta pista: stima dei pezzi dall\'ultimo refill, piste disattivate esclu
   assert.equal(pickSlot(db, c.id).code, '12');
   db.prepare("INSERT INTO plays (contest_id, played_at, result, delivery, slot_code) VALUES (?, ?, 'win', 'delivered', '12')").run(c.id, '2027-01-04 10:00:00');
   assert.equal(pickSlot(db, c.id).code, '13');
-  // Dopo un refill le piste tornano piene: conta solo l'uso più recente.
-  db.prepare("INSERT INTO stock_loads (contest_id, at, kind, quantity) VALUES (?, '2027-01-04 11:00:00', 'refill', 1)").run(c.id);
+  // Con il carico registrato conta la scorta reale: 3 pezzi su 2 piste attive (2 + 1).
+  db.prepare("INSERT INTO stock_loads (contest_id, at, kind, quantity) VALUES (?, '2027-01-04 11:00:00', 'load', 3)").run(c.id);
   db.prepare("UPDATE machine_slots SET last_vend_at = '2027-01-04 10:00:00' WHERE code = '12'").run();
-  assert.equal(pickSlot(db, c.id).code, '13');
+  const first = pickSlot(db, c.id);
+  assert.equal(first.estimated, 2);
+  db.prepare("INSERT INTO plays (contest_id, played_at, result, delivery, slot_code) VALUES (?, ?, 'win', 'delivered', ?)").run(c.id, '2027-01-04 12:00:00', first.code);
+  // Ora entrambe hanno 1 pezzo: vince la meno usata di recente.
+  assert.equal(pickSlot(db, c.id).estimated, 1);
 });
 
 test('driver "none": nessuna erogazione automatica, la consegna resta da fare a mano', async () => {

@@ -28,14 +28,22 @@ export default function SlotStockSection({ contestId = null }) {
       title={contestId ? 'Premi nelle piste' : `Premi nelle piste · ${st.contest.name}`}
       description={
         st.tracked
-          ? 'Stima: dopo ogni carico o refill registrato le piste si considerano piene, poi si sottraggono i premi erogati da ciascuna.'
-          : 'Nessun carico registrato: si assume che le piste fossero piene all\'inizio del concorso. Registra il carico iniziale nella scheda Refill.'
+          ? 'Ricostruite dai carichi registrati (i pezzi si distribuiscono in modo uniforme tra le piste, partendo dalle più vuote) meno i premi erogati da ciascuna pista.'
+          : st.untracked && t.capacity
+            ? `Scorta da registrare per ${st.untracked} piste (?): registra il carico iniziale nella scheda Refill del concorso.`
+            : ''
       }
       right={
         <Group gap={6}>
-          <Badge variant="light" color="teal" size="lg">
-            {fmtNum(t.stock)} / {fmtNum(t.capacity)} premi
-          </Badge>
+          {st.untracked > 0 && st.untracked === st.slots.filter((x) => x.used).length ? (
+            <Badge variant="light" color="gray" size="lg">
+              Scorta da registrare
+            </Badge>
+          ) : (
+            <Badge variant="light" color="teal" size="lg">
+              {fmtNum(t.stock)} / {fmtNum(t.capacity)} premi
+            </Badge>
+          )}
           {t.low > 0 && (
             <Badge variant="light" color="orange" size="lg">
               {t.low} quasi vuote

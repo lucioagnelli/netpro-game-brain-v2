@@ -13,6 +13,7 @@ import { generatePlan } from '../src/services/plan.js';
 import { generateBatch } from '../src/services/codes.js';
 import { play } from '../src/services/plays.js';
 import { _resetChallenges } from '../src/services/danger.js';
+import { slotStock } from '../src/services/slotstock.js';
 
 let clock = '2027-01-01 08:00:00';
 let db, server, base, dir;
@@ -110,7 +111,10 @@ test('azzera: giocate e piano eliminati, codici di nuovo validi, numeri di gioca
   _resetChallenges();
   const c = startedContest('Demo');
   const maxId = count('SELECT MAX(id) n FROM plays');
+  db.prepare("INSERT INTO stock_loads (contest_id, at, kind, quantity) VALUES (?, ?, 'load', 48)").run(c.id, clock);
   const ch = (await call('POST', `/api/contests/${c.id}/danger/reset/challenge`, { free_codes: true })).body;
+  assert.equal(ch.options.clear_loads, true);
+  assert.equal(ch.impact.loads, 1);
   assert.equal(ch.options.free_codes, true);
   const r = await call('POST', `/api/contests/${c.id}/danger/reset/confirm`, { code: ch.code });
   assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -118,6 +122,9 @@ test('azzera: giocate e piano eliminati, codici di nuovo validi, numeri di gioca
   assert.equal(count('SELECT COUNT(*) n FROM winning_moments WHERE contest_id = ?', c.id), 0);
   assert.equal(count("SELECT COUNT(*) n FROM codes WHERE contest_id = ? AND status = 'used'", c.id), 0);
   assert.equal(db.prepare('SELECT plan_generated_at FROM contests WHERE id = ?').get(c.id).plan_generated_at, null);
+  // Carichi eliminati: le scorte delle piste vanno registrate di nuovo.
+  assert.equal(count('SELECT COUNT(*) n FROM stock_loads WHERE contest_id = ?', c.id), 0);
+  assert.equal(slotStock(db, c.id).tracked, false);
   // Il concorso si può modificare e rigiocare: la nuova giocata non riusa i numeri eliminati.
   clock = clock.replace('09:00:00', '09:00:01');
   generatePlan(db, c.id, 'test', clock);
