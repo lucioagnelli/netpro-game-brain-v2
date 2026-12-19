@@ -63,7 +63,32 @@ Al primo avvio viene creato `.env` con segreti casuali (porta, file del database
 Il database è il file `data/npgb.sqlite`: per il backup basta copiarlo (meglio a server fermo, o con
 `sqlite3 data/npgb.sqlite ".backup backup.sqlite"`).
 
-Per l'avvio automatico c'è il servizio systemd in `deploy/npgb.service`.
+### Avvio automatico e touchscreen
+
+```bash
+./deploy/install-kiosk.sh    # una volta sola, poi riavviare
+```
+
+All'accensione partono due servizi:
+
+- `npgb`: server, gestionale e comunicazione con la macchina (riparte da solo se si chiude);
+- `npgb-kiosk`: il touchscreen. Wayfire viene avviato con una configurazione kiosk (solo Chromium a
+  schermo intero sulla pagina `/kiosk`: nessun desktop, barra, menu, finestra o scorciatoia da tastiera).
+  Se Chromium si chiude viene riaperto; se si chiude Wayfire, systemd lo riavvia.
+
+Il desktop (lightdm) viene disattivato e il vecchio avvio di `NPGB/mainstart.py` spostato in
+`~/.config/autostart/npgb.desktop.disabled`. Il gestionale si usa da un altro dispositivo in rete:
+`http://<ip-del-raspberry>:8080`.
+
+Rotazione, risoluzione e uscita video del touchscreen: `deploy/kiosk.env` (valgono al riavvio).
+
+Comandi utili via SSH:
+
+```bash
+sudo systemctl restart npgb-kiosk     # riavvia lo schermo
+journalctl -u npgb -u npgb-kiosk -f   # log
+./deploy/restore-desktop.sh          # torna al desktop di Raspberry Pi
+```
 
 Per usare le porte seriali l'utente deve appartenere al gruppo `dialout` (`sudo usermod -aG dialout netpro`,
 poi nuovo accesso).

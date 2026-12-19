@@ -1,16 +1,19 @@
-# Copiare in /etc/systemd/system/npgb.service, poi:
-#   sudo systemctl daemon-reload && sudo systemctl enable --now npgb
+# Servizio NetworkPro Game Brain (gestionale, piano vincite, comunicazione con la macchina).
+# Installato da deploy/install-kiosk.sh: i segnaposto @...@ vengono sostituiti.
 [Unit]
 Description=NetworkPro Game Brain
-After=network.target
+After=network.target time-sync.target
+Wants=time-sync.target
 
 [Service]
-User=netpro
-WorkingDirectory=/home/netpro/netpro-game-brain-v2
-ExecStart=/home/netpro/.local/bin/node server/src/index.js
+User=@USER@
+WorkingDirectory=@APPDIR@
+ExecStart=@NODE@ server/src/index.js
 Restart=always
 RestartSec=3
 Environment=NODE_ENV=production
+# Le porte seriali (Adimac) richiedono il gruppo dialout.
+SupplementaryGroups=dialout
 
 [Install]
 WantedBy=multi-user.target

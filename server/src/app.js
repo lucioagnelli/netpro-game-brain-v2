@@ -67,6 +67,9 @@ export function createApp({ db, sessionSecret, playApiKey, webDist, now = nowLoc
   };
 
   // ---------- Autenticazione ----------
+  // Stato minimo per il touchscreen e per il controllo di avvio (nessun dato riservato).
+  api.get('/health', (req, res) => res.json({ ok: true, now: now() }));
+
   api.post('/auth/login', async (req, res) => {
     const user = await login(db, req.body.username, req.body.password, req.ip, now());
     req.session.user = user;
@@ -339,6 +342,10 @@ export function createApp({ db, sessionSecret, playApiKey, webDist, now = nowLoc
   // ---------- Frontend React (build di produzione) ----------
   if (webDist && fs.existsSync(path.join(webDist, 'index.html'))) {
     app.use(express.static(webDist, { index: false, maxAge: '1y', immutable: true, setHeaders: noCacheHtml }));
+    app.get(['/kiosk', '/kiosk/{*splat}'], (req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
+      res.sendFile(path.join(webDist, 'kiosk.html'));
+    });
     app.get('/{*splat}', (req, res) => {
       res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(webDist, 'index.html'));
