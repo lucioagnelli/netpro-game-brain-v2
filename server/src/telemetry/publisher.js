@@ -3,22 +3,24 @@ import { EventEmitter } from 'node:events';
 import mqtt from 'mqtt';
 import { logEvent } from '../db.js';
 import { AppError, toInt, str } from '../errors.js';
+import { signPayload } from './signature.js';
 import { statusPayload, contestsPayload, statsPayload, playsBatch, eventsBatch, pendingCounts } from './payloads.js';
 
 const STATS_DEBOUNCE_MS = 10_000; // dopo una giocata le statistiche partono entro 10 s
 const STATUS_THROTTLE_MS = 3_000; // un cambio di stato (macchina, touchscreen) parte subito, al massimo ogni 3 s
 const SYNC_EVERY_MS = 15_000;
 
-/** Configurazione (la password non esce mai dal server). */
+/** Configurazione (password e chiave non escono mai dal server). */
 export function getTelemetryConfig(db) {
   const t = db.prepare('SELECT * FROM telemetry WHERE id = 1').get();
-  const { password, ...rest } = t;
-  return { ...rest, enabled: !!t.enabled, has_password: !!password };
+  const { password, sign_key, ...rest } = t;
+  return { ...rest, enabled: !!t.enabled, has_password: !!password, has_key: !!sign_key };
 }
 
 /**
- * Salva la configurazione. Accetta anche la "stringa di collegamento" generata dal monitoraggio
- * (mqtts://utente:password@server:8883). Se cambia l'identità della macchina, si reinvia tutto.
+ * Salva la configurazione. Accetta anche la "stringa di collegamento" generata dal monitoraggio:
+ *   mqtts://<utente>:<password>@<broker>:8883/?id=<identificativo macchina>&key=<chiave di firma>
+ * Se cambia l'identità della macchina, si reinvia tutto.
  */
 export function saveTelemetryConfig(db, input, actor, now) {
   const prev = db.prepare('SELECT * FROM telemetry WHERE id = 1').get();
@@ -27,6 +29,8 @@ export function saveTelemetryConfig(db, input, actor, now) {
     broker_url: str(input.broker_url, 300),
     username: str(input.username, 100),
     password: input.password ? String(input.password).slice(0, 200) : prev.password,
+    machine_id: str(input.machine_id, 64),
+    sign_key: input.sign_key ? String(input.sign_key).trim().slice(0, 200) : prev.sign_key,
     status_interval_s: toInt(input.status_interval_s ?? prev.status_interval_s, { min: 15, max: 3600, field: 'Intervallo dello stato' }),
     stats_interval_s: toInt(input.stats_interval_s ?? prev.stats_interval_s, { min: 60, max: 86400, field: 'Intervallo delle statistiche' }),
   };
@@ -38,11 +42,15 @@ export function saveTelemetryConfig(db, input, actor, now) {
     } catch {
       throw new AppError('Stringa di collegamento non valida');
     }
-    if (!['mqtt:', 'mqtts:'].includes(u.protocol) || !u.username || !u.password) {
-      throw new AppError('La stringa di collegamento deve essere nella forma mqtts://utente:password@server:porta');
+    const id = u.searchParams.get('id');
+    const key = u.searchParams.get('key');
+    if (!['mqtt:', 'mqtts:'].includes(u.protocol) || !u.username || !u.password || !id || !key) {
+      throw new AppError('Stringa di collegamento incompleta: copiala di nuovo dal monitoraggio (mqtts://utente:password@server:porta/?id=…&key=…)');
     }
     next.username = decodeURIComponent(u.username);
     next.password = decodeURIComponent(u.password);
+    next.machine_id = id;
+    next.sign_key = key;
     next.broker_url = `${u.protocol}//${u.host}`;
   }
   if (next.broker_url) {
@@ -55,13 +63,14 @@ export function saveTelemetryConfig(db, input, actor, now) {
     if (!['mqtt:', 'mqtts:'].includes(u.protocol)) throw new AppError("L'indirizzo del broker deve iniziare con mqtts:// (o mqtt:// solo per prove in rete locale)");
     next.broker_url = `${u.protocol}//${u.host}`;
   }
-  if (next.username && !/^[\w.-]{1,64}$/.test(next.username)) throw new AppError("Identificativo della macchina non valido");
-  if (next.enabled && (!next.broker_url || !next.username || !next.password)) {
-    throw new AppError('Per attivare il monitoraggio servono indirizzo del broker, identificativo e password');
+  if (next.machine_id && !/^[\w.-]{1,64}$/.test(next.machine_id)) throw new AppError('Identificativo della macchina non valido');
+  if (next.enabled && (!next.broker_url || !next.username || !next.password || !next.machine_id || !next.sign_key)) {
+    throw new AppError('Per attivare il monitoraggio incolla la stringa di collegamento generata dal monitoraggio');
   }
-  const identityChanged = next.username !== prev.username || next.broker_url !== prev.broker_url;
+  const identityChanged = next.machine_id !== prev.machine_id || next.broker_url !== prev.broker_url;
   db.prepare(
     `UPDATE telemetry SET enabled = :enabled, broker_url = :broker_url, username = :username, password = :password,
+       machine_id = :machine_id, sign_key = :sign_key,
        status_interval_s = :status_interval_s, stats_interval_s = :stats_interval_s, updated_at = :now
        ${identityChanged ? ', plays_seq = 0, events_id = 0' : ''} WHERE id = 1`,
   ).run({ ...next, now });
@@ -70,7 +79,7 @@ export function saveTelemetryConfig(db, input, actor, now) {
     {
       type: 'telemetry.config',
       actor,
-      message: `Monitoraggio remoto ${next.enabled ? `attivo verso ${next.broker_url} come ${next.username}` : 'disattivato'}${identityChanged && next.username ? ' (nuova identità: si reinviano tutte le giocate)' : ''}`,
+      message: `Monitoraggio remoto ${next.enabled ? `attivo verso ${next.broker_url} come ${next.machine_id}` : 'disattivato'}${identityChanged && next.machine_id ? ' (nuova identità: si reinviano tutte le giocate)' : ''}`,
     },
     now,
   );
@@ -119,11 +128,17 @@ export class Telemetry extends EventEmitter {
 
   info() {
     const cfg = getTelemetryConfig(this.db);
-    return { ...this.state, enabled: cfg.enabled, broker_url: cfg.broker_url, username: cfg.username, last: this.last, pending: pendingCounts(this.db, cfg) };
+    return { ...this.state, enabled: cfg.enabled, broker_url: cfg.broker_url, username: cfg.username, machine_id: cfg.machine_id, last: this.last, pending: pendingCounts(this.db, cfg) };
   }
 
   get prefix() {
-    return `npgb/v1/${this.cfg.username}`;
+    return `npgb/v1/${this.cfg.machine_id}`;
+  }
+
+  /** Contenuto firmato con la chiave della macchina (il monitoraggio scarta i messaggi non firmati). */
+  signed(kind, body) {
+    const topic = `${this.prefix}/${kind}`;
+    return signPayload(this.cfg.sign_key, topic, typeof body === 'string' ? body : JSON.stringify(body));
   }
 
   start() {
@@ -131,16 +146,16 @@ export class Telemetry extends EventEmitter {
     const c = this.cfg;
     if (!c.enabled) return this.setState('off');
     this.setState('connecting');
-    const online = (on) => JSON.stringify({ v: 1, online: on, ts: this.now(), install: c.install_id });
+    const online = (on) => ({ v: 1, online: on, ts: this.now(), install: c.install_id });
     this.client = this.connect(c.broker_url, {
       username: c.username,
       password: c.password,
-      clientId: `npgb-${c.username}-${crypto.randomBytes(3).toString('hex')}`,
+      clientId: `npgb-${c.machine_id}-${crypto.randomBytes(3).toString('hex')}`,
       clean: true,
       keepalive: 60,
       reconnectPeriod: 10_000,
       connectTimeout: 20_000,
-      will: { topic: `${this.prefix}/online`, payload: online(false), qos: 1, retain: true },
+      will: { topic: `${this.prefix}/online`, payload: this.signed('online', online(false)), qos: 1, retain: true },
     });
     this.client.on('connect', async () => {
       this.setState('connected');
@@ -172,7 +187,7 @@ export class Telemetry extends EventEmitter {
       const cl = this.client;
       this.client = null;
       // Uscita regolare: si segnala "offline" (il testamento vale solo per le cadute).
-      if (cl.connected) await cl.publishAsync(`${this.prefix}/online`, JSON.stringify({ v: 1, online: false, ts: this.now(), install: this.cfg.install_id }), { qos: 1, retain: true }).catch(() => {});
+      if (cl.connected) await cl.publishAsync(`${this.prefix}/online`, this.signed('online', { v: 1, online: false, ts: this.now(), install: this.cfg.install_id }), { qos: 1, retain: true }).catch(() => {});
       await cl.endAsync().catch(() => {});
     }
     this.setState('off');
@@ -185,7 +200,7 @@ export class Telemetry extends EventEmitter {
 
   pub(kind, payload, retain = false) {
     if (!this.client?.connected) return Promise.resolve(false);
-    return this.client.publishAsync(`${this.prefix}/${kind}`, typeof payload === 'string' ? payload : JSON.stringify(payload), { qos: 1, retain }).then(() => true);
+    return this.client.publishAsync(`${this.prefix}/${kind}`, this.signed(kind, payload), { qos: 1, retain }).then(() => true);
   }
 
   async publishStatus() {

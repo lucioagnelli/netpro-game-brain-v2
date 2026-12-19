@@ -17,7 +17,7 @@ export default function Telemetry() {
   const [v, setV] = useState(null);
   const [dirty, setDirty] = useState(false);
   useEffect(() => {
-    if (data && !dirty) setV({ ...data.config, password: '', link: '' });
+    if (data && !dirty) setV({ ...data.config, password: '', sign_key: '', link: '' });
   }, [data, dirty]);
   const save = useAction({ method: 'PUT', path: '/telemetry', invalidate: [['telemetry']], success: 'Impostazioni salvate', onSuccess: () => setDirty(false) });
   const resync = useAction({ path: '/telemetry/resync', invalidate: [['telemetry']], success: 'Reinvio avviato' });
@@ -46,19 +46,30 @@ export default function Telemetry() {
             <Switch checked={v.enabled} onChange={set('enabled')} label="Invia i dati al monitoraggio remoto" />
             <TextInput
               label="Stringa di collegamento"
-              description="Incollala dal monitoraggio (Nuova macchina o Rigenera password): compila da sola i tre campi sotto."
-              placeholder="mqtts://m-abc123:password@monitor.esempio.it:8883"
+              description="Incollala dal monitoraggio (Nuova macchina o Rigenera chiave): compila da sola i campi sotto."
+              placeholder="mqtts://utente:password@xxxx.s1.eu.hivemq.cloud:8883/?id=m-abc123&key=…"
               value={v.link}
               onChange={set('link')}
             />
-            <TextInput label="Indirizzo del broker" placeholder="mqtts://monitor.esempio.it:8883" value={v.broker_url} onChange={set('broker_url')} disabled={!!v.link} />
+            <TextInput label="Indirizzo del broker" placeholder="mqtts://xxxx.s1.eu.hivemq.cloud:8883" value={v.broker_url} onChange={set('broker_url')} disabled={!!v.link} />
             <SimpleGrid cols={2}>
-              <TextInput label="Identificativo macchina" value={v.username} onChange={set('username')} disabled={!!v.link} />
+              <TextInput label="Utente MQTT" value={v.username} onChange={set('username')} disabled={!!v.link} />
               <PasswordInput
-                label="Password"
+                label="Password MQTT"
                 placeholder={data.config.has_password ? 'invariata' : ''}
                 value={v.password}
                 onChange={set('password')}
+                disabled={!!v.link}
+              />
+            </SimpleGrid>
+            <SimpleGrid cols={2}>
+              <TextInput label="Identificativo macchina" value={v.machine_id} onChange={set('machine_id')} disabled={!!v.link} />
+              <PasswordInput
+                label="Chiave di firma"
+                description="I messaggi sono firmati: il monitoraggio scarta quelli senza la chiave giusta."
+                placeholder={data.config.has_key ? 'invariata' : ''}
+                value={v.sign_key}
+                onChange={set('sign_key')}
                 disabled={!!v.link}
               />
             </SimpleGrid>
@@ -87,9 +98,9 @@ export default function Telemetry() {
               <Badge color={state.color} size="lg" variant="light">
                 {state.label}
               </Badge>
-              {st?.username && (
+              {st?.machine_id && (
                 <Text size="sm" c="dimmed">
-                  {st.username} → {st.broker_url}
+                  {st.machine_id} → {st.broker_url}
                 </Text>
               )}
             </Group>

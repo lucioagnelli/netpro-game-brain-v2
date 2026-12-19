@@ -8,6 +8,7 @@ import { generatePlan } from '../src/services/plan.js';
 import { generateBatch } from '../src/services/codes.js';
 import { play, setDelivery } from '../src/services/plays.js';
 import { Telemetry, saveTelemetryConfig, getTelemetryConfig } from '../src/telemetry/publisher.js';
+import { verifyPayload } from '../src/telemetry/signature.js';
 
 const T0 = '2027-01-01 08:00:00';
 const LATE = '2027-01-10 19:59:00';
@@ -28,7 +29,10 @@ function fakeMqtt() {
       connected: false,
       publishAsync(topic, payload, o) {
         if (!client.connected) return new Promise(() => {}); // senza rete la conferma non arriva
-        sent.push({ topic, payload: JSON.parse(payload), retain: o.retain });
+        // Ogni messaggio deve essere firmato con la chiave della macchina, per il proprio topic.
+        const body = verifyPayload('chiave', topic, payload);
+        if (body == null) throw new Error(`messaggio non firmato correttamente su ${topic}`);
+        sent.push({ topic, payload: JSON.parse(body), retain: o.retain });
         return sleep(1);
       },
       endAsync: async () => {},
@@ -57,31 +61,37 @@ function setup() {
   return { db, c, codes };
 }
 
-test('configurazione: stringa di collegamento, password mai restituita, nuova identità = reinvio completo', () => {
+test('configurazione: stringa di collegamento, password e chiave mai restituite, nuova identità = reinvio completo', () => {
   const { db } = setup();
-  assert.throws(() => saveTelemetryConfig(db, { enabled: true }, 'a', T0), /servono/);
-  assert.throws(() => saveTelemetryConfig(db, { link: 'http://x' }, 'a', T0), /mqtts/);
-  const cfg = saveTelemetryConfig(db, { enabled: true, link: 'mqtts://m-abc123:p%40ss@monitor.it:8883' }, 'a', T0);
-  assert.equal(cfg.username, 'm-abc123');
-  assert.equal(cfg.broker_url, 'mqtts://monitor.it:8883');
+  assert.throws(() => saveTelemetryConfig(db, { enabled: true }, 'a', T0), /stringa di collegamento/);
+  assert.throws(() => saveTelemetryConfig(db, { link: 'http://x' }, 'a', T0), /incompleta/);
+  assert.throws(() => saveTelemetryConfig(db, { link: 'mqtts://npgb-machines:pw@abc.hivemq.cloud:8883' }, 'a', T0), /incompleta/);
+  const cfg = saveTelemetryConfig(db, { enabled: true, link: 'mqtts://npgb-machines:p%40ss@abc.s1.eu.hivemq.cloud:8883/?id=m-abc123&key=K3y_s3greta' }, 'a', T0);
+  assert.equal(cfg.username, 'npgb-machines');
+  assert.equal(cfg.machine_id, 'm-abc123');
+  assert.equal(cfg.broker_url, 'mqtts://abc.s1.eu.hivemq.cloud:8883');
   assert.equal(cfg.has_password, true);
+  assert.equal(cfg.has_key, true);
   assert.equal(cfg.password, undefined);
-  assert.equal(db.prepare('SELECT password FROM telemetry').get().password, 'p@ss');
+  assert.equal(cfg.sign_key, undefined);
+  assert.deepEqual({ ...db.prepare('SELECT password, sign_key FROM telemetry').get() }, { password: 'p@ss', sign_key: 'K3y_s3greta' });
   db.prepare('UPDATE telemetry SET plays_seq = 5, events_id = 9').run();
   saveTelemetryConfig(db, { ...getTelemetryConfig(db), status_interval_s: 30 }, 'a', T0); // stessa identità
   assert.equal(db.prepare('SELECT plays_seq FROM telemetry').get().plays_seq, 5);
-  saveTelemetryConfig(db, { ...getTelemetryConfig(db), username: 'm-nuova1' }, 'a', T0);
+  saveTelemetryConfig(db, { ...getTelemetryConfig(db), machine_id: 'm-nuova1' }, 'a', T0);
   assert.equal(db.prepare('SELECT plays_seq FROM telemetry').get().plays_seq, 0);
 });
 
 test('invio: stato, statistiche, giocate con le consegne; nulla si perde se la rete cade', async () => {
   const { db, codes } = setup();
-  saveTelemetryConfig(db, { enabled: true, link: 'mqtt://m-abc123:pw@127.0.0.1:1883' }, 'a', T0);
+  saveTelemetryConfig(db, { enabled: true, link: 'mqtt://npgb-machines:pw@127.0.0.1:1883/?id=m-abc123&key=chiave' }, 'a', T0);
   const f = fakeMqtt();
   const t = new Telemetry({ db, now: () => LATE, connect: f.connect, dataDir: '/tmp', app: { version: 'x' } });
   t.start();
   assert.equal(f.client.opts.will.topic, 'npgb/v1/m-abc123/online');
   assert.equal(f.client.opts.will.retain, true);
+  assert.equal(f.client.opts.username, 'npgb-machines');
+  assert.equal(JSON.parse(verifyPayload('chiave', 'npgb/v1/m-abc123/online', f.client.opts.will.payload)).online, false);
   const r1 = play(db, { code: codes[0] }, LATE);
   f.up();
   await until(() => f.sent.some((m) => m.topic.endsWith('/events')));

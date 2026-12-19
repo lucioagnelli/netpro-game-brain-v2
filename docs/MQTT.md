@@ -1,17 +1,40 @@
 # Protocollo MQTT `npgb/v1`
 
 Comunicazione tra il gestionale della macchina (NetworkPro Game Brain, sul Raspberry) e il
-monitoraggio remoto. Solo **dalla macchina al server**: il server non invia comandi.
+monitoraggio remoto, attraverso un broker MQTT esterno. Solo **dalla macchina al monitoraggio**:
+il monitoraggio non invia comandi.
 
 ## Collegamento
 
-- Broker Mosquitto 2 sul server, porta **8883 con TLS** (`mqtts://`).
-- Ogni macchina ha un proprio utente MQTT, creato dal monitoraggio (plugin *dynamic security*):
-  l'utente è anche l'identificativo `<id>` della macchina (es. `m-7f3k2q`) e può pubblicare **solo**
-  in `npgb/v1/<id>/#`. La password è generata dal monitoraggio, mostrata una sola volta nella
-  "stringa di collegamento" `mqtts://<id>:<password>@<server>:8883` e non viene conservata.
-- Testamento (*last will*): `npgb/v1/<id>/online` = `{"online": false}`, retained, QoS 1.
-- Tutti i messaggi sono JSON UTF-8 con `v: 1`; date in ora locale `YYYY-MM-DD HH:MM:SS` (Europe/Rome).
+- Broker MQTT esterno, per esempio **HiveMQ Cloud**, porta **8883 con TLS** (`mqtts://`).
+- Sul broker servono solo **due credenziali**, create una volta nella console del broker:
+
+  | Credenziale | Permesso | Chi la usa |
+  |---|---|---|
+  | `npgb-machines` | solo **pubblicare** in `npgb/v1/#` | tutte le macchine |
+  | `npgb-monitor` | solo **leggere** (subscribe) `npgb/v1/#` | il monitoraggio |
+
+- Ogni macchina ha un **identificativo** (`<id>`, es. `m-7f3k2q`, usato nei topic) e una **chiave
+  segreta** generati dal monitoraggio. La "stringa di collegamento" da incollare nel gestionale
+  della macchina li contiene tutti:
+  `mqtts://npgb-machines:<password>@<cluster>.hivemq.cloud:8883/?id=<id>&key=<chiave>`
+- Testamento (*last will*): `npgb/v1/<id>/online` = `{"online": false}` firmato, retained, QoS 1.
+
+## Firma dei messaggi
+
+Poiché la credenziale MQTT è comune, ogni messaggio è **firmato** con la chiave della macchina:
+
+```
+<HMAC-SHA256 esadecimale (64 caratteri) di "<topic>\n<contenuto>">\n<contenuto JSON>
+```
+
+Il monitoraggio accetta un messaggio solo se la firma corrisponde alla chiave attuale della macchina
+indicata nel topic. Includere il topic nella firma impedisce di riusare un messaggio firmato per
+un'altra macchina o un altro tipo di dato. I messaggi con firma errata vengono scartati e contati
+(allarme "messaggi con firma non valida"). Rigenerando la chiave dal monitoraggio, quella vecchia
+smette subito di essere accettata.
+
+Tutti i contenuti sono JSON UTF-8 con `v: 1`; date in ora locale `YYYY-MM-DD HH:MM:SS` (Europe/Rome).
 
 ## Topic
 
@@ -39,7 +62,8 @@ il Raspberry si fermano, l'invio riprende da dove era rimasto. Il monitoraggio r
 la numerazione delle giocate riparte, le nuove giocate restano distinte dalle vecchie.
 
 Il monitoraggio si collega con sessione persistente (`clean: false`): i messaggi QoS 1 arrivati
-mentre è fermo restano nel broker e vengono consegnati alla ripartenza.
+mentre è fermo restano nel broker e vengono consegnati alla ripartenza (per il tempo di conservazione
+delle sessioni previsto dal piano del broker).
 
 ## Messaggi
 
