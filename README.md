@@ -46,6 +46,9 @@ Gira su un Raspberry Pi collegato a **una** macchina; i concorsi si susseguono s
   (vince sempre / non vince mai / alterna) e *modalità prova* a tempo del touchscreen, anche prima
   dell'inizio del concorso. Le prove sono registrate a parte: non bruciano codici dei clienti, non
   usano i momenti vincenti e non toccano scorte, statistiche e report.
+- **Erogazione omogenea e casuale**: il premio esce sempre da una delle piste con più pezzi (le piste si
+  svuotano allo stesso ritmo); fra queste la pista è scelta a caso, evitando le piste vicine all'ultima
+  erogata e quelle usate più di recente, così le erogazioni non seguono l'ordine delle piste.
 - **Sistema**: riavvio del touchscreen, del gestionale o del Raspberry dalla pagina web.
 - **Operazioni straordinarie** (Riepilogo del concorso), anche a concorso iniziato, confermate con un
   codice di controllo monouso (5 minuti, 3 tentativi) e precedute da una copia di sicurezza del database:

@@ -85,3 +85,44 @@ test('premi per pista: solo le piste assegnate, ognuna col suo premio', () => {
   assert.equal(s.totals.capacity - s.totals.stock, 4);
   assert.equal(s.slots.find((x) => x.id === m.slots[5].id).used, false);
 });
+
+test('erogazione casuale: piste svuotate allo stesso ritmo, piste vicine evitate, nessuna sequenza', () => {
+  const sequences = [];
+  for (let run = 0; run < 2; run++) {
+    const db = openDb(':memory:');
+    const m = getMachine(db); // 6 ripiani × 8 colonne
+    const c = createContest(db, { name: 'Casuale', venue: 'Centro', start_date: '2027-01-04', end_date: '2027-01-10', total_prizes: 96 }, 'test', T0);
+    db.prepare('INSERT INTO stock_loads (contest_id, at, kind, quantity) VALUES (?, ?, ?, ?)').run(c.id, '2027-01-04 07:00:00', 'load', m.summary.capacity);
+    const seq = [];
+    for (let i = 0; i < 96; i++) {
+      const s = pickSlot(db, c.id);
+      seq.push(s);
+      db.prepare("INSERT INTO plays (contest_id, played_at, result, delivery, slot_code) VALUES (?, '2027-01-05 10:00:00', 'win', 'delivered', ?)").run(c.id, s.code);
+      db.prepare('UPDATE machine_slots SET last_vend_at = ?, vend_seq = (SELECT COALESCE(MAX(vend_seq), 0) + 1 FROM machine_slots) WHERE id = ?').run('2027-01-05 10:00:00', s.id);
+      // Uniformità: in ogni momento le piste differiscono al massimo di un pezzo.
+      const st = slotStock(db, c.id).slots.filter((x) => x.used).map((x) => x.stock);
+      assert.ok(Math.max(...st) - Math.min(...st) <= 1, `giro ${i}: ${Math.min(...st)}..${Math.max(...st)}`);
+    }
+    // Ogni pista usata esattamente 2 volte.
+    const uses = new Map();
+    for (const s of seq) uses.set(s.code, (uses.get(s.code) ?? 0) + 1);
+    assert.equal(uses.size, 48);
+    assert.ok([...uses.values()].every((n) => n === 2));
+    // Piste vicine all'ultima erogata evitate: ammesse solo quando a fine giro restano poche piste
+    // con più pezzi e sono tutte vicine (l'uniformità ha la precedenza). Mai due piste di fila in ordine.
+    let near = 0;
+    let steps = 0;
+    for (let i = 1; i < seq.length; i++) {
+      const a = seq[i - 1];
+      const b = seq[i];
+      if (Math.abs(a.row_idx - b.row_idx) <= 1 && Math.abs(a.col_idx - b.col_idx) <= 1) near++;
+      if (Number(b.code) === Number(a.code) + 1) steps++;
+      if (i > 1) assert.ok(!(Number(b.code) === Number(a.code) + 1 && Number(a.code) === Number(seq[i - 2].code) + 1), `sequenza ${seq[i - 2].code} ${a.code} ${b.code}`);
+    }
+    assert.ok(near <= 3, `piste vicine di seguito: ${near}`);
+    assert.ok(steps <= 3, `piste successive: ${steps}`);
+    sequences.push(seq.map((s) => s.code).join(','));
+  }
+  // Due concorsi non seguono lo stesso ordine (casuale, non deterministico).
+  assert.notEqual(sequences[0], sequences[1]);
+});

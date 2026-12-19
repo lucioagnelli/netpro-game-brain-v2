@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { notFound } from '../errors.js';
 import { getMachine } from './machine.js';
 import { activeContest } from './contests.js';
@@ -30,7 +31,7 @@ function computeSlotStock(db, contestId) {
     const prize = multi ? (prizeAt.get(`${s.row_idx}-${s.col_idx}`) ?? null) : null;
     // Pista non usata nel concorso: disattivata, senza capienza o (premi per pista) senza premio.
     const used = !!(s.enabled && s.capacity > 0 && (!multi || prize));
-    return { id: s.id, row_idx: s.row_idx, col_idx: s.col_idx, code: s.code, capacity: s.capacity, enabled: s.enabled, used, stock: null, prize, last_vend_at: s.last_vend_at ?? null };
+    return { id: s.id, row_idx: s.row_idx, col_idx: s.col_idx, code: s.code, capacity: s.capacity, enabled: s.enabled, used, stock: null, prize, last_vend_at: s.last_vend_at ?? null, vend_seq: s.vend_seq ?? 0 };
   });
 
   // Gruppi di piste: chiave = id del premio (premi per pista) oppure 'all'.
@@ -99,7 +100,7 @@ function computeSlotStock(db, contestId) {
       low: known.filter((s) => s.stock > 0 && s.stock / s.capacity <= 0.25).length,
       mismatch: [...groups.values()].reduce((a, g) => a + g.mismatch, 0),
     },
-    slots: slots.map(({ last_vend_at, ...s }) => s),
+    slots: slots.map(({ last_vend_at, vend_seq, ...s }) => s),
     _slots: slots,
   };
 }
@@ -117,11 +118,15 @@ export function currentSlotStock(db, now) {
 }
 
 /**
- * Pista da cui erogare: fra le piste del premio (o tutte, con premio unico) quella con più pezzi;
- * a parità, quella usata meno di recente. Senza carichi registrati si considerano le piste piene
- * meno le vincite già uscite da ognuna.
+ * Pista da cui erogare: fra le piste del premio (o tutte, con premio unico) si considerano solo quelle
+ * con più pezzi, così tutte le piste si svuotano allo stesso ritmo. Fra queste la scelta è casuale
+ * (generatore crittografico), escludendo quando possibile:
+ *  - le piste vicine all'ultima erogata (stesso ripiano o ripiani adiacenti, colonne adiacenti);
+ *  - le piste erogate più di recente (circa un terzo delle candidate).
+ * Così le erogazioni non seguono la sequenza delle piste (11, 12, 13…) e appaiono casuali.
+ * Senza carichi registrati si considerano le piste piene meno le vincite già uscite da ognuna.
  */
-export function pickSlotByStock(db, contestId, prizeId = null) {
+export function pickSlotByStock(db, contestId, prizeId = null, randomInt = crypto.randomInt) {
   const st = computeSlotStock(db, contestId);
   const multi = st.contest.prize_mode === 'multi' && prizeId != null;
   const outBy = new Map(
@@ -130,9 +135,26 @@ export function pickSlotByStock(db, contestId, prizeId = null) {
       .all(contestId)
       .map((r) => [r.slot_code, r.n]),
   );
-  const cand = st._slots
+  const all = st._slots
     .filter((s) => s.enabled && s.capacity > 0 && (!multi || s.prize?.id === prizeId))
     .map((s) => ({ s, est: s.stock ?? Math.max(0, s.capacity - (outBy.get(s.code) ?? 0)) }));
-  cand.sort((a, b) => b.est - a.est || (a.s.last_vend_at ?? '').localeCompare(b.s.last_vend_at ?? '') || a.s.row_idx - b.s.row_idx || a.s.col_idx - b.s.col_idx);
-  return cand[0] ? { ...cand[0].s, estimated: cand[0].est } : null;
+  if (all.length === 0) return null;
+  const best = Math.max(...all.map((x) => x.est));
+  let cand = all.filter((x) => x.est === best);
+
+  // Ultima pista erogata nella macchina (qualsiasi premio): riferimento per "vicine".
+  const last = st._slots.filter((s) => s.vend_seq > 0).sort((a, b) => b.vend_seq - a.vend_seq)[0];
+  const narrow = (keep) => {
+    const next = cand.filter(keep);
+    if (next.length > 0) cand = next;
+  };
+  if (last) narrow((x) => !(Math.abs(x.s.row_idx - last.row_idx) <= 1 && Math.abs(x.s.col_idx - last.col_idx) <= 1));
+  const recent = Math.floor(cand.length / 3);
+  if (recent > 0) {
+    const byRecent = cand.filter((x) => x.s.vend_seq > 0).sort((a, b) => b.s.vend_seq - a.s.vend_seq);
+    const exclude = new Set(byRecent.slice(0, recent).map((x) => x.s.id));
+    narrow((x) => !exclude.has(x.s.id));
+  }
+  const pick = cand[randomInt(cand.length)];
+  return { ...pick.s, estimated: pick.est };
 }

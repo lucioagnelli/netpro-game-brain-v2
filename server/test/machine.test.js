@@ -57,14 +57,14 @@ test('vincita: comando di erogazione, conferma e consegna registrata', async () 
   assert.equal(r.result, 'win');
   const d = await ctl.deliverWin(r.playId);
   assert.equal(d.status, 'delivered');
-  assert.equal(d.slot, '11');
-  assert.deepEqual(sims.adimac.vends, ['11']);
+  assert.match(d.slot, /^[1-6][1-8]$/); // pista scelta a caso fra le più cariche
+  assert.deepEqual(sims.adimac.vends, [d.slot]);
   const p = db.prepare('SELECT * FROM plays WHERE id = ?').get(r.playId);
   assert.equal(p.delivery, 'delivered');
-  assert.equal(p.slot_code, '11');
-  // Sequenza sul filo: 00 21 11 -> aa 30 aa
+  assert.equal(p.slot_code, d.slot);
+  // Sequenza sul filo: 00 21 <pista> -> aa 30 aa
   const wire = ctl.logBuf.filter((l) => l.dir === 'tx' || l.dir === 'rx').map((l) => `${l.dir}:${l.text.split('   ')[0]}`);
-  assert.deepEqual(wire, ['tx:00 21 11', 'rx:aa 30 aa']);
+  assert.deepEqual(wire, [`tx:00 21 ${d.slot}`, 'rx:aa 30 aa']);
   await ctl.stop();
 });
 
@@ -117,16 +117,14 @@ test('scelta pista: la più carica secondo carichi e vincite, piste disattivate 
   updateMachine(db, { ...getMachine(db), rows: 1, cols: 3 }, 'test', T0);
   const c = createContest(db, { name: 'T', venue: 'C', start_date: '2027-01-04', end_date: '2027-01-10', total_prizes: 3 }, 'test', T0);
   db.prepare("UPDATE machine_slots SET enabled = 0 WHERE code = '11'").run();
-  assert.equal(pickSlot(db, c.id).code, '12');
+  assert.ok(['12', '13'].includes(pickSlot(db, c.id).code)); // la pista 11 disattivata non viene mai scelta
   db.prepare("INSERT INTO plays (contest_id, played_at, result, delivery, slot_code) VALUES (?, ?, 'win', 'delivered', '12')").run(c.id, '2027-01-04 10:00:00');
-  assert.equal(pickSlot(db, c.id).code, '13');
+  assert.equal(pickSlot(db, c.id).code, '13'); // la 12 ha un pezzo in meno
   // Con il carico registrato conta la scorta reale: 3 pezzi su 2 piste attive (2 + 1).
   db.prepare("INSERT INTO stock_loads (contest_id, at, kind, quantity) VALUES (?, '2027-01-04 11:00:00', 'load', 3)").run(c.id);
-  db.prepare("UPDATE machine_slots SET last_vend_at = '2027-01-04 10:00:00' WHERE code = '12'").run();
   const first = pickSlot(db, c.id);
   assert.equal(first.estimated, 2);
   db.prepare("INSERT INTO plays (contest_id, played_at, result, delivery, slot_code) VALUES (?, ?, 'win', 'delivered', ?)").run(c.id, '2027-01-04 12:00:00', first.code);
-  // Ora entrambe hanno 1 pezzo: vince la meno usata di recente.
   assert.equal(pickSlot(db, c.id).estimated, 1);
 });
 

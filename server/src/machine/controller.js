@@ -245,7 +245,7 @@ export class MachineController extends EventEmitter {
       if (!slot) return done('failed', null, 'Nessuna pista attiva con capienza per questo premio: consegnare il premio a mano');
       try {
         const r = await this.runVend(slot.code);
-        this.db.prepare('UPDATE machine_slots SET last_vend_at = ? WHERE id = ?').run(this.now(), slot.id);
+        this.db.prepare('UPDATE machine_slots SET last_vend_at = ?, vend_seq = (SELECT COALESCE(MAX(vend_seq), 0) + 1 FROM machine_slots) WHERE id = ?').run(this.now(), slot.id);
         if (!r.ok) return done('failed', slot.code, 'Conferma di erogazione non ricevuta dalla macchina');
         return done('delivered', slot.code, r.acked === false ? 'Comando inviato, conferma della macchina non ricevuta' : null);
       } catch (e) {
@@ -274,7 +274,7 @@ export class MachineController extends EventEmitter {
       if (!slot) return done('failed', null, 'Nessuna pista attiva con capienza per questo premio');
       try {
         const r = await this.runVend(slot.code);
-        this.db.prepare('UPDATE machine_slots SET last_vend_at = ? WHERE id = ?').run(this.now(), slot.id);
+        this.db.prepare('UPDATE machine_slots SET last_vend_at = ?, vend_seq = (SELECT COALESCE(MAX(vend_seq), 0) + 1 FROM machine_slots) WHERE id = ?').run(this.now(), slot.id);
         logEvent(this.db, { type: 'service.vend', actor: 'machine', contestId: play.contest_id, message: `Prova: premio erogato dalla pista ${slot.code} (da rimettere nella pista)` }, this.now());
         if (!r.ok) return done('failed', slot.code, 'Conferma di erogazione non ricevuta dalla macchina');
         return done('delivered', slot.code, r.acked === false ? 'Comando inviato, conferma della macchina non ricevuta' : null);
