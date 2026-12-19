@@ -4,7 +4,7 @@ import mqtt from 'mqtt';
 import { logEvent } from '../db.js';
 import { AppError, toInt, str } from '../errors.js';
 import { signPayload } from './signature.js';
-import { statusPayload, contestsPayload, statsPayload, playsBatch, eventsBatch, pendingCounts } from './payloads.js';
+import { statusPayload, contestsPayload, statsPayload, slotsPayload, playsBatch, eventsBatch, pendingCounts } from './payloads.js';
 
 const STATS_DEBOUNCE_MS = 10_000; // dopo una giocata le statistiche partono entro 10 s
 const STATUS_THROTTLE_MS = 3_000; // un cambio di stato (macchina, touchscreen) parte subito, al massimo ogni 3 s
@@ -229,6 +229,7 @@ export class Telemetry extends EventEmitter {
     };
     const list = contestsPayload(this.db, this.now);
     await send('contests', 'contests', list);
+    await send('slots', 'slots', slotsPayload(this.db, this.now));
     for (const c of this.db.prepare('SELECT id, code FROM contests').all()) {
       await send(`stats:${c.code}`, `stats/${c.code}`, statsPayload(this.db, c.id, this.now));
     }

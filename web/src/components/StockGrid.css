@@ -1,0 +1,149 @@
+.stk-wrap {
+  overflow-x: auto;
+}
+
+.stk {
+  --stk-min: 48px;
+  --stk-label: 24px;
+  display: grid;
+  gap: 5px;
+  padding: 10px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #2b2f3a, #1d2029);
+  min-width: min-content;
+}
+
+.stk-col,
+.stk-row {
+  color: #9aa1b2;
+  font-size: 11px;
+  user-select: none;
+}
+
+.stk-col {
+  text-align: center;
+}
+
+.stk-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 2px;
+}
+
+.stk-slot {
+  min-height: 62px;
+  border-radius: 8px;
+  border: 2px solid transparent;
+  padding: 4px 5px 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-variant-numeric: tabular-nums;
+}
+
+.stk-code {
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.75;
+}
+
+.stk-num {
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1.05;
+}
+
+.stk-num span {
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.65;
+}
+
+.stk-prize {
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stk-bar {
+  margin-top: auto;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.1);
+  overflow: hidden;
+}
+
+.stk-bar > div {
+  height: 100%;
+  border-radius: 2px;
+}
+
+.stk-empty {
+  animation: stk-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes stk-pulse {
+  50% {
+    box-shadow: 0 0 0 3px rgba(224, 49, 49, 0.45);
+  }
+}
+
+.stk-off {
+  background: repeating-linear-gradient(45deg, #3a3e4a, #3a3e4a 6px, #343843 6px, #343843 12px);
+  color: #7d8494;
+}
+
+.stk-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--mantine-color-dimmed);
+}
+
+.stk-gradient {
+  width: 160px;
+  height: 8px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, hsl(0 65% 50%), hsl(60 70% 50%), hsl(120 55% 42%));
+}
+
+/* Smartphone: piste più strette, così 8 colonne stanno nello schermo. */
+@media (max-width: 600px) {
+  .stk {
+    --stk-min: 30px;
+    --stk-label: 18px;
+    gap: 3px;
+    padding: 6px;
+  }
+
+  .stk-slot {
+    min-height: 46px;
+    padding: 2px 3px 3px;
+    border-radius: 6px;
+    border-width: 1.5px;
+  }
+
+  .stk-code {
+    font-size: 9px;
+  }
+
+  .stk-num {
+    font-size: 15px;
+  }
+
+  .stk-num span,
+  .stk-prize {
+    display: none;
+  }
+
+  .stk-col,
+  .stk-row {
+    font-size: 9px;
+  }
+}

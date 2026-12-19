@@ -5,6 +5,7 @@ import { CompositeChart } from '@mantine/charts';
 import { IconTruckDelivery, IconPackage, IconCalendarEvent, IconAlertTriangle, IconTrash, IconPlus, IconInfoCircle, IconBox } from '@tabler/icons-react';
 import { useApi, useAction } from '../../api.js';
 import { Section, StatCard, ConfirmModal } from '../../components/ui.jsx';
+import SlotStockSection from '../../components/SlotStockSection.jsx';
 import { fmtNum, fmtDateTime, fmtDate, WEEKDAYS_SHORT } from '../../format.js';
 
 const KINDS = { load: 'Carico iniziale', refill: 'Refill', adjust: 'Rettifica' };
@@ -52,6 +53,8 @@ export default function Refill({ contest }) {
           ))}
         </Alert>
       )}
+
+      <SlotStockSection contestId={id} />
 
       {multi && <PrizeGroups groups={data.groups} />}
 

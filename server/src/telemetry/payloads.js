@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import { listContests, activeContest } from '../services/contests.js';
+import { currentSlotStock } from '../services/slotstock.js';
 import { contestStats } from '../services/stats.js';
 import { getRefill } from '../services/refill.js';
 import { getPrizes } from '../services/prizes.js';
@@ -187,5 +188,28 @@ export function pendingCounts(db, t) {
   return {
     plays: db.prepare('SELECT COUNT(*) AS n FROM plays WHERE sync_seq > ?').get(t.plays_seq).n,
     events: db.prepare('SELECT COUNT(*) AS n FROM events WHERE id > ?').get(t.events_id).n,
+  };
+}
+
+/**
+ * Piste della macchina con i premi rimasti (concorso in corso). Senza concorso in corso si invia
+ * solo la disposizione delle piste (stock null).
+ */
+export function slotsPayload(db, now) {
+  const st = currentSlotStock(db, now());
+  const m = getMachine(db);
+  const byId = new Map((st?.slots ?? []).map((x) => [x.id, x]));
+  return {
+    v: 1,
+    ts: now(),
+    contest: st ? { code: st.contest.code, name: st.contest.name } : null,
+    rows: m.rows,
+    cols: m.cols,
+    tracked: st?.tracked ?? false,
+    totals: st?.totals ?? null,
+    slots: m.slots.map((s) => {
+      const x = byId.get(s.id);
+      return { r: s.row_idx, c: s.col_idx, code: s.code, cap: s.capacity, on: s.enabled, used: x?.used ?? false, stock: x?.stock ?? null, prize: x?.prize?.name ?? null, color: x?.prize?.color ?? null };
+    }),
   };
 }

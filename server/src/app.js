@@ -18,6 +18,7 @@ import * as stats from './services/stats.js';
 import * as refill from './services/refill.js';
 import * as prizes from './services/prizes.js';
 import * as kiosk from './services/kiosk.js';
+import { slotStock, currentSlotStock } from './services/slotstock.js';
 import { getTelemetryConfig, saveTelemetryConfig, resetSync } from './telemetry/publisher.js';
 import { listSerialPorts } from './machine/transports.js';
 
@@ -198,6 +199,8 @@ export function createApp({
 
   // ---------- Macchina ----------
   api.get('/machine', (req, res) => res.json(machine.getMachine(db)));
+  // Premi rimasti in ogni pista: del concorso indicato o di quello in corso.
+  api.get('/machine/stock', (req, res) => res.json({ stock: req.query.contest ? slotStock(db, Number(req.query.contest)) : currentSlotStock(db, now()) }));
   api.put('/machine', async (req, res) => {
     const m = machine.updateMachine(db, req.body, actor(req), now());
     if (ctl) await ctl.restart(); // porta o parametri seriali possono essere cambiati

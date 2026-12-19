@@ -6,6 +6,7 @@ import { Section, StatCard, ConfirmModal } from '../components/ui.jsx';
 import { fmtNum } from '../format.js';
 import MachineComm from './MachineComm.jsx';
 import SlotGrid from '../components/SlotGrid.jsx';
+import SlotStockSection from '../components/SlotStockSection.jsx';
 
 const BAUD = ['1200', '2400', '4800', '9600', '19200', '38400', '57600', '115200'];
 
@@ -21,6 +22,7 @@ export default function Machine() {
         <StatCard label="Capienza totale" value={fmtNum(data.summary.capacity)} hint="premi caricabili (piste attive)" color="indigo" />
         <StatCard label="Matricola" value={data.serial_number || '—'} hint={data.model || undefined} />
       </SimpleGrid>
+      <SlotStockSection />
       <SlotsEditor machine={data} />
       {/* key: il form si reinizializza solo dopo un salvataggio, non a ogni aggiornamento dei dati. */}
       <ConfigForm key={data.updated_at ?? 'new'} machine={data} />

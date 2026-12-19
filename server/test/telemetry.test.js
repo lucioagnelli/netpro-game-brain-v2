@@ -96,7 +96,11 @@ test('invio: stato, statistiche, giocate con le consegne; nulla si perde se la r
   f.up();
   await until(() => f.sent.some((m) => m.topic.endsWith('/events')));
   const topics = f.sent.map((m) => m.topic);
-  for (const k of ['online', 'status', 'contests', 'plays', 'events']) assert.ok(topics.includes(`npgb/v1/m-abc123/${k}`), k);
+  for (const k of ['online', 'status', 'contests', 'slots', 'plays', 'events']) assert.ok(topics.includes(`npgb/v1/m-abc123/${k}`), k);
+  const slots = f.sent.find((m) => m.topic.endsWith('/slots')).payload;
+  assert.equal(slots.contest.name, 'Tele');
+  assert.equal(slots.slots.length, slots.rows * slots.cols);
+  assert.ok(slots.slots.some((x) => x.used && x.stock === x.cap));
   assert.ok(topics.some((x) => x.startsWith('npgb/v1/m-abc123/stats/')));
   const status = f.sent.find((m) => m.topic.endsWith('/status')).payload;
   assert.equal(status.contest.name, 'Tele');

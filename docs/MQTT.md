@@ -43,6 +43,7 @@ Tutti i contenuti sono JSON UTF-8 con `v: 1`; date in ora locale `YYYY-MM-DD HH:
 | `npgb/v1/<id>/online` | sì | 1 | alla connessione (`online: true`), all'uscita e come testamento (`false`) |
 | `npgb/v1/<id>/status` | sì | 1 | ogni `status_interval_s` (60 s), ai cambi di stato della macchina, 10 s dopo una giocata |
 | `npgb/v1/<id>/contests` | sì | 1 | se cambia l'elenco dei concorsi (controllo ogni `stats_interval_s` e dopo le giocate) |
+| `npgb/v1/<id>/slots` | sì | 1 | se cambiano i premi rimasti nelle piste (concorso in corso) |
 | `npgb/v1/<id>/stats/<codice concorso>` | sì | 1 | se cambiano le statistiche di quel concorso |
 | `npgb/v1/<id>/plays` | no | 1 | giocate nuove o modificate (consegna), a blocchi di 200 |
 | `npgb/v1/<id>/events` | no | 1 | registro operazioni, a blocchi di 200 |
@@ -97,6 +98,17 @@ delle sessioni previsto dal piano del broker).
 ### `contests`
 `{ "v": 1, "ts": "...", "contests": [ { code, name, venue, city, status, start_date, end_date, prize_mode,
 total_prizes, plays, wins, moments, codes, plan_generated_at } ] }`
+
+### `slots`
+Piste della macchina con i premi rimasti nel concorso in corso (stima: dopo ogni carico o refill
+registrato le piste si considerano piene, poi si sottraggono i premi erogati da ciascuna).
+```json
+{ "v": 1, "ts": "...", "contest": { "code": "...", "name": "..." }, "rows": 6, "cols": 8, "tracked": true,
+  "totals": { "stock": 239, "capacity": 480, "empty": 5, "low": 8 },
+  "slots": [ { "r": 1, "c": 1, "code": "11", "cap": 10, "on": true, "used": true, "stock": 9, "prize": null, "color": null } ] }
+```
+`used: false` = pista non usata nel concorso (disattivata, senza capienza o, con premi per pista,
+senza premio assegnato). Senza concorso in corso `contest` è `null` e `stock` è `null` per tutte.
 
 ### `stats/<codice>`
 Le stesse statistiche della scheda *Statistiche* del gestionale: `contest`, `totals` (giocate,
