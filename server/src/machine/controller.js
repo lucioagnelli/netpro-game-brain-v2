@@ -71,7 +71,9 @@ export class MachineController extends EventEmitter {
     this.state = { status, error };
     if (prev.status === status && prev.error === error) return;
     this.emit('status');
-    if (status === 'error') logEvent(this.db, { type: 'machine.comm', level: 'warn', actor: 'machine', message: `Macchina: ${error}` }, this.now());
+    // Errori della seriale: livello "error", così arrivano subito al monitoraggio (e alle notifiche).
+    if (status === 'error') logEvent(this.db, { type: 'machine.comm', level: 'error', actor: 'machine', message: `Comunicazione con la macchina in errore: ${error}` }, this.now());
+    else if (status === 'connected' && prev.status === 'error') logEvent(this.db, { type: 'machine.comm', actor: 'machine', message: 'Comunicazione con la macchina ripristinata' }, this.now());
   }
 
   status() {
@@ -221,6 +223,7 @@ export class MachineController extends EventEmitter {
         if (!e.timeout) throw e;
         acked = false;
         this.log('error', `Nessuna conferma entro ${this.config.ack_timeout_ms} ms`);
+        logEvent(this.db, { type: 'machine.ack', level: 'error', actor: 'machine', message: `Nessuna conferma della macchina entro ${this.config.ack_timeout_ms} ms dopo il comando di erogazione (pista ${code})` }, this.now());
       }
     }
     const ok = mode !== 'required' || acked === true;

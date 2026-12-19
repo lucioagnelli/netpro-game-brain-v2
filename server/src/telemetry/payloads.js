@@ -1,6 +1,7 @@
 // Messaggi MQTT verso il monitoraggio remoto (protocollo npgb/v1, vedi docs/MQTT.md).
 import fs from 'node:fs';
 import os from 'node:os';
+import { execFileSync } from 'node:child_process';
 import { listContests, activeContest } from '../services/contests.js';
 import { currentSlotStock } from '../services/slotstock.js';
 import { contestStats } from '../services/stats.js';
@@ -18,6 +19,26 @@ function cpuTemp() {
   } catch {
     return null;
   }
+}
+
+/**
+ * Stato di alimentazione e temperatura del Raspberry (vcgencmd get_throttled), letto al massimo ogni 30 s.
+ * Bit 0 sottotensione ora, 1 frequenza limitata, 2 rallentato, 3 limite di temperatura;
+ * bit 16-19 gli stessi eventi avvenuti dall'accensione. null se non disponibile.
+ */
+let throttledCache = { at: 0, value: null };
+function throttled() {
+  if (Date.now() - throttledCache.at < 30_000) return throttledCache.value;
+  let value = null;
+  try {
+    const out = execFileSync('vcgencmd', ['get_throttled'], { timeout: 2000, encoding: 'utf8' });
+    const m = /throttled=(0x[0-9a-f]+)/i.exec(out);
+    if (m) value = parseInt(m[1], 16);
+  } catch {
+    /* non è un Raspberry o vcgencmd non disponibile */
+  }
+  throttledCache = { at: Date.now(), value };
+  return value;
 }
 
 function system(dataDir) {
@@ -39,6 +60,7 @@ function system(dataDir) {
     disk_total: disk?.total ?? null,
     disk_free: disk?.free ?? null,
     cpu_temp: cpuTemp(),
+    throttled: throttled(),
     ips,
   };
 }
