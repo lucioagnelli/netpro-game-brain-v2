@@ -15,8 +15,8 @@ const FEET_H = 26;
 const H = UPPER_H + LOWER_H + PLINTH_H + FEET_H;
 const WIN = { x: 77.5, y: 60, w: 590, h: 1200 };
 const RIGHT = { x: WIN.x + WIN.w, w: W - WIN.x - WIN.w }; // zona destra: 258
-// Touchscreen verticale 16:9, largo 268 con la cornice, in alto come la prima buchetta della pulsantiera.
-const TS = { w: 268, h: 268 * (16 / 9), y: 208 };
+// Touchscreen verticale 16:9, largo 258 con la cornice (tutta la zona destra), in alto come la prima buchetta della pulsantiera.
+const TS = { w: 258, h: 258 * (16 / 9), y: 208 };
 TS.x = RIGHT.x + (RIGHT.w - TS.w) / 2;
 const HATCH = { x: 135, y: UPPER_H + 24, w: 473, h: 167 };
 
