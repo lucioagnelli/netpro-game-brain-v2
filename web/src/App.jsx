@@ -59,10 +59,14 @@ function Shell({ user }) {
 
   useEffect(close, [location.pathname, close]);
 
+  // Dopo l'uscita la pagina viene ricaricata: mostra il login e chiude aggiornamenti e dati della sessione.
   const logout = async () => {
-    await api('/auth/logout', { method: 'POST' });
-    qc.clear();
-    qc.setQueryData(['me'], { user: null });
+    try {
+      await api('/auth/logout', { method: 'POST' });
+    } finally {
+      qc.clear();
+      window.location.replace('/');
+    }
   };
 
   return (
