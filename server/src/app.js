@@ -187,12 +187,19 @@ export function createApp({
       return res.json({ result: r.result, playId: `T${r.playId}`, prizeMode: r.prizeMode, prize: r.prizeMode === 'multi' ? r.prize?.name ?? null : null, test: true });
     }
     // Codice di servizio senza modalità prova: rifiutato come un codice non valido, senza toccare i codici dei clienti.
-    if (service.isServiceCode(db, code)) {
+    if (st.contest?.use_codes !== false && service.isServiceCode(db, code)) {
       service.rejectServiceOutsideTest(db, code, source, now());
       const g = kioskGuard.fail();
       return res.json({ result: 'invalid', locked: g.locked ? g.seconds : 0 });
     }
-    const r = plays.play(db, { code, source }, now());
+    let r;
+    try {
+      r = plays.play(db, { code, source }, now());
+    } catch (e) {
+      // Concorso senza codici: pausa minima tra due giocate non ancora trascorsa.
+      if (e.code === 'PLAY_PAUSE') return res.status(429).json({ error: e.message, code: 'PLAY_PAUSE', seconds: e.details.seconds });
+      throw e;
+    }
     changed('play', r.contestId);
     if (r.result === 'rejected') {
       const g = kioskGuard.fail();

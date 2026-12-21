@@ -66,7 +66,7 @@ function system(dataDir) {
 }
 
 const contestRef = (c) =>
-  c ? { code: c.code, name: c.name, venue: c.venue, city: c.city, status: c.status, start_date: c.start_date, end_date: c.end_date, prize_mode: c.prize_mode } : null;
+  c ? { code: c.code, name: c.name, venue: c.venue, city: c.city, status: c.status, start_date: c.start_date, end_date: c.end_date, prize_mode: c.prize_mode, use_codes: c.use_codes !== false && c.use_codes !== 0 } : null;
 
 const visit = (v) =>
   v ? { at: v.trigger_at, by: v.deadline_at, urgent: !!v.urgent, stock_before: v.stock_before, quantity: v.quantity, prize: v.prize ?? null } : null;

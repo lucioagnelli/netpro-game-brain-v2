@@ -24,14 +24,16 @@ export default function Overview({ contest }) {
       to: 'premi',
     },
     { done: !!contest.plan_generated_at, label: 'Piano vincite', hint: contest.plan_generated_at ? `Generato il ${fmtDateTime(contest.plan_generated_at)}` : 'Da generare', to: 'piano' },
-    { done: (codes.data?.summary.total ?? 0) > 0, label: 'Codici di gioco', hint: `${fmtNum(codes.data?.summary.total ?? 0)} codici generati`, to: 'codici' },
+    contest.use_codes
+      ? { done: (codes.data?.summary.total ?? 0) > 0, label: 'Codici di gioco', hint: `${fmtNum(codes.data?.summary.total ?? 0)} codici generati`, to: 'codici' }
+      : { done: true, label: 'Avvio della giocata', hint: `Con un tocco dello schermo, senza codice${contest.play_pause_s ? ` · pausa ${contest.play_pause_s} s tra due giocate` : ''}` },
   ];
 
   return (
     <SimpleGrid cols={{ base: 1, lg: 2 }}>
       <Stack>
         <Section title="Dati del concorso">
-          <ContestForm key={contest.updated_at} initial={contest} locked={!!contest.plan_generated_at} loading={save.isPending} onSubmit={(body) => save.mutate({ body })} />
+          <ContestForm key={contest.updated_at} initial={contest} locked={!!contest.plan_generated_at} playModeLocked={contest.plays > 0} loading={save.isPending} onSubmit={(body) => save.mutate({ body })} />
         </Section>
         <DangerZone contest={contest} />
       </Stack>

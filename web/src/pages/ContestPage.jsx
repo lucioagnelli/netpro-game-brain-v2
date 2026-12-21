@@ -66,7 +66,7 @@ export default function ContestPage() {
       </Group>
       <Tabs value={tab} onChange={(v) => navigate(`/concorsi/${id}${v === 'riepilogo' ? '' : `/${v}`}`)} keepMounted={false}>
         <Tabs.List>
-          {TABS.map((t) => (
+          {TABS.filter((t) => t.value !== 'codici' || contest.use_codes || contest.codes > 0 || tab === 'codici').map((t) => (
             <Tabs.Tab key={t.value} value={t.value} leftSection={<t.icon size={16} />}>
               {t.label}
             </Tabs.Tab>

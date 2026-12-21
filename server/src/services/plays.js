@@ -37,6 +37,9 @@ export function play(db, { code, source = 'api' }, now) {
     if (!contest) throw new AppError('Nessun concorso in corso oggi', { status: 409, code: 'NO_CONTEST' });
     if (!contest.plan_generated_at) throw new AppError('Il piano vincite del concorso non è stato generato', { status: 409, code: 'NO_PLAN' });
 
+    // Concorso senza codici: la giocata parte con un tocco dello schermo.
+    if (!contest.use_codes) return playWithoutCode(db, contest, source, now);
+
     const raw = str(code, 32).replace(/\s/g, '');
     const reject = (reason, codeId = null) => {
       const id = Number(
@@ -73,6 +76,39 @@ export function play(db, { code, source = 'api' }, now) {
       prize: prize ? { id: prize.id, name: prize.name } : null,
     };
   });
+}
+
+/** Secondi da attendere prima della prossima giocata senza codice (0 = si può giocare). */
+export function pauseLeft(db, contest, now) {
+  if (contest.use_codes || !contest.play_pause_s) return 0;
+  const last = db.prepare("SELECT MAX(played_at) AS t FROM plays WHERE contest_id = ? AND result != 'rejected'").get(contest.id).t;
+  if (!last) return 0;
+  const elapsed = (new Date(now.replace(' ', 'T')) - new Date(last.replace(' ', 'T'))) / 1000;
+  return Math.max(0, Math.ceil(contest.play_pause_s - elapsed));
+}
+
+/** Giocata senza codice (avvio con un tocco): stessa assegnazione dei momenti vincenti, nessun codice bruciato. */
+function playWithoutCode(db, contest, source, now) {
+  const wait = pauseLeft(db, contest, now);
+  if (wait > 0) throw new AppError(`Attendere ${wait} secondi prima della prossima giocata`, { status: 429, code: 'PLAY_PAUSE', details: { seconds: wait } });
+  const moment = dueMoment(db, contest, now);
+  const result = moment ? 'win' : 'lose';
+  const playId = Number(
+    db
+      .prepare(`INSERT INTO plays (id, contest_id, played_at, code, code_id, result, moment_id, delivery, source) VALUES (${NEXT_ID}, ?, ?, NULL, NULL, ?, ?, ?, ?)`)
+      .run(contest.id, now, result, moment?.id ?? null, moment ? 'pending' : null, source).lastInsertRowid,
+  );
+  if (moment) db.prepare('UPDATE winning_moments SET play_id = ?, assigned_at = ? WHERE id = ?').run(playId, now, moment.id);
+  const prize = moment?.prize_id ? db.prepare('SELECT id, name FROM prizes WHERE id = ?').get(moment.prize_id) : null;
+  return {
+    playId,
+    contestId: contest.id,
+    result,
+    momentId: moment?.id ?? null,
+    winAt: moment?.win_at ?? null,
+    prizeMode: contest.prize_mode,
+    prize: prize ? { id: prize.id, name: prize.name } : null,
+  };
 }
 
 /** Verifica senza scrivere nulla: una giocata adesso sarebbe vincente? */

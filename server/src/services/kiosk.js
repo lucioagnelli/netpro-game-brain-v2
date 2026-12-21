@@ -244,7 +244,7 @@ export function kioskState(db, now, { machine, clockOk }) {
     ready: !reason,
     reason,
     message: reason ? NOT_READY[reason] : null,
-    contest: c ? { id: c.id, name: c.name, venue: c.venue, prize_mode: c.prize_mode, cover: coverOf(c), invite: !!c.kiosk_invite, win: resultOf(c, 'win'), lose: resultOf(c, 'lose') } : null,
+    contest: c ? { id: c.id, name: c.name, venue: c.venue, prize_mode: c.prize_mode, use_codes: !!c.use_codes, play_pause_s: c.play_pause_s ?? 0, cover: coverOf(c), invite: !!c.kiosk_invite, win: resultOf(c, 'win'), lose: resultOf(c, 'lose') } : null,
     test: tm.active ? { until: tm.until } : null,
   };
 }

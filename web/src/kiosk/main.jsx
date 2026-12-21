@@ -160,19 +160,23 @@ function Kiosk() {
   // ---------- Giocata ----------
   const submit = async () => {
     if (code.length !== 6 || screenRef.current.name !== 'entry') return;
-    const entered = code;
+    return runPlay(code);
+  };
+
+  /** Giocata: con il codice inserito, oppure (concorso senza codici) con un tocco dello schermo. */
+  const runPlay = async (entered) => {
     const started = Date.now();
     go('checking');
     let r = null;
     let err = null;
     try {
-      r = await call('/api/kiosk/play', { code: entered });
+      r = await call('/api/kiosk/play', entered ? { code: entered } : { touch: true });
     } catch (e) {
       err = e;
     }
     await sleep(Math.max(0, SUSPENSE_MS - (Date.now() - started)));
     setCode('');
-    if (err?.status === 429) return go('locked', { seconds: err.body?.seconds ?? 60 });
+    if (err?.status === 429) return go('locked', { seconds: err.body?.seconds ?? 60, pause: err.body?.code === 'PLAY_PAUSE' });
     if (err?.status === 409) {
       go('offline', { message: err.message });
       return refresh();
@@ -183,8 +187,11 @@ function Kiosk() {
     go('win', { playId: r.playId, prize: r.prize, delivery: 'pending', started });
   };
 
+  // Senza codici si gioca con un tocco; in modalità prova servono sempre i codici di servizio.
+  const touchPlay = state?.contest && state.contest.use_codes === false && !state.test;
   const tapCover = () => {
-    if (!state?.ready) return;
+    if (!state?.ready || screenRef.current.name !== 'cover') return;
+    if (touchPlay) return runPlay(null);
     if (state.locked) return go('locked', { seconds: state.locked });
     setCode('');
     go('entry');
@@ -200,7 +207,7 @@ function Kiosk() {
         {screen.name === 'entry' && <Entry contest={contest} code={code} setCode={setCode} onPlay={submit} onExit={toCover} />}
         {screen.name === 'checking' && <Checking />}
         {screen.name === 'invalid' && <Invalid entered={screen.entered} onRetry={() => go('entry')} />}
-        {screen.name === 'locked' && <Locked seconds={screen.seconds} at={screen.at} />}
+        {screen.name === 'locked' && <Locked seconds={screen.seconds} at={screen.at} pause={screen.pause} />}
         {screen.name === 'lose' &&
           (contest?.lose && !screen.videoFailed ? (
             <ResultVideo url={contest.lose.url} onEnded={() => setScreen((s) => ({ ...s, videoEnded: true }))} onError={() => setScreen((s) => ({ ...s, videoFailed: true }))} />
@@ -392,12 +399,22 @@ function Invalid({ entered, onRetry }) {
   );
 }
 
-function Locked({ seconds, at }) {
+function Locked({ seconds, at, pause }) {
   const [left, setLeft] = useState(seconds);
   useEffect(() => {
     const t = setInterval(() => setLeft(Math.max(0, seconds - Math.floor((Date.now() - at) / 1000))), 250);
     return () => clearInterval(t);
   }, [seconds, at]);
+  if (pause) {
+    return (
+      <div className="k-screen k-center k-dark">
+        <div className="k-title">Un attimo di pazienza</div>
+        <div className="k-sub">
+          Potrai giocare di nuovo tra <b>{left}</b> secondi
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="k-screen k-center k-dark">
       <div className="k-badge k-badge-warn">!</div>

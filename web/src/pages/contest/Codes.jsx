@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Stack, SimpleGrid, NumberInput, TextInput, Button, Group, Table, Text, Badge, Progress, Menu, ActionIcon } from '@mantine/core';
+import { Alert, Stack, SimpleGrid, NumberInput, TextInput, Button, Group, Table, Text, Badge, Progress, Menu, ActionIcon } from '@mantine/core';
 import { IconTicket, IconFileSpreadsheet, IconDots, IconBan, IconTrash, IconSearch, IconPlus } from '@tabler/icons-react';
 import { api, useApi, useAction } from '../../api.js';
 import { Section, StatCard, ConfirmModal } from '../../components/ui.jsx';
@@ -26,6 +26,11 @@ export default function Codes({ contest }) {
 
   return (
     <Stack>
+      {!contest.use_codes && (
+        <Alert color="blue" icon={<IconTicket size={16} />}>
+          Questo concorso non usa i codici: la giocata parte con un tocco dello schermo. Per usare i codici cambia «Avvio della giocata» nel Riepilogo.
+        </Alert>
+      )}
       <SimpleGrid cols={{ base: 2, md: 4 }}>
         <StatCard label="Codici generati" value={fmtNum(s.total)} icon={IconTicket} />
         <StatCard label="Disponibili" value={fmtNum(s.available)} color="indigo" />
@@ -44,7 +49,7 @@ export default function Codes({ contest }) {
             <Group align="flex-end">
               <NumberInput label="Quantità" value={quantity} onChange={setQuantity} min={1} max={data.maxBatch} thousandSeparator="." decimalSeparator="," allowDecimal={false} w={160} required />
               <TextInput label="Nome del lotto" placeholder={`Lotto ${data.batches.length + 1}`} value={label} onChange={(e) => setLabel(e.currentTarget.value)} style={{ flex: 1 }} />
-              <Button type="submit" leftSection={<IconPlus size={16} />} loading={generate.isPending} disabled={ended}>
+              <Button type="submit" leftSection={<IconPlus size={16} />} loading={generate.isPending} disabled={ended || !contest.use_codes}>
                 Genera
               </Button>
             </Group>

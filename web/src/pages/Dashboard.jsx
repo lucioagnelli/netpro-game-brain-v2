@@ -29,7 +29,7 @@ export default function Dashboard() {
   const p = stats.plan;
   const issues = [];
   if (!contest.plan_generated_at) issues.push('Il piano vincite non è ancora stato generato.');
-  if (stats.codes.total === 0) issues.push('Non sono ancora stati generati i codici di gioco.');
+  if (contest.use_codes && stats.codes.total === 0) issues.push('Non sono ancora stati generati i codici di gioco.');
   const nv = refill?.next_visit;
   if (nv?.urgent) issues.push(`Refill urgente: la macchina è vuota (${fmtNum(nv.quantity)} pezzi da caricare).`);
   else if (nv && nv.trigger_at.slice(0, 10) <= data.now.slice(0, 10)) issues.push(`Refill previsto oggi alle ${nv.trigger_at.slice(11, 16)} (${fmtNum(nv.quantity)} pezzi)${nv.deadline_at ? `, entro ${fmtDateTime(nv.deadline_at).slice(0, 16)}` : ''}.`);
@@ -68,7 +68,11 @@ export default function Dashboard() {
         <StatCard label="Giocate oggi" value={fmtNum(t.today_plays)} hint={`${fmtNum(t.plays)} in totale`} icon={IconPlayerPlay} />
         <StatCard label="Vincite oggi" value={fmtNum(t.today_wins)} hint={`${fmtNum(t.wins)} in totale`} icon={IconTrophy} color="teal" />
         <StatCard label="Premi residui" value={fmtNum(p.remaining)} hint={`${fmtNum(p.due)} in attesa di giocata`} icon={IconGift} color="orange" />
-        <StatCard label="Codici disponibili" value={fmtNum(stats.codes.available)} hint={`${fmtNum(stats.codes.used)} usati su ${fmtNum(stats.codes.total)}`} icon={IconTicket} color="grape" />
+        {contest.use_codes ? (
+          <StatCard label="Codici disponibili" value={fmtNum(stats.codes.available)} hint={`${fmtNum(stats.codes.used)} usati su ${fmtNum(stats.codes.total)}`} icon={IconTicket} color="grape" />
+        ) : (
+          <StatCard label="Avvio della giocata" value="Tocco" hint="senza codice" icon={IconTicket} color="grape" />
+        )}
         <StatCard
           label="Scorta macchina"
           value={refill ? `${fmtNum(refill.stock)} / ${fmtNum(refill.capacity)}` : '—'}

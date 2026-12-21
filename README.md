@@ -146,6 +146,17 @@ Se il video non si riesce a riprodurre, il touchscreen usa la schermata generata
 Pagina attuale: il touchscreen del Raspberry segnala la pagina che sta mostrando (mai il codice
 digitato); la vedi nella scheda Touchscreen e, in tempo reale, nel monitoraggio remoto.
 
+## Avvio della giocata: con codice o con un tocco
+
+Nei dati del concorso (Riepilogo) scegli **Avvio della giocata**:
+- *Con codice di gioco*: il cliente inserisce un codice a 6 cifre (scheda Codici), valido una volta sola.
+- *Con un tocco dello schermo*: il cliente tocca la copertina e la giocata parte subito; i codici non
+  servono (la scheda Codici sparisce e non se ne possono generare). Facoltativa una **pausa minima tra
+  due giocate**: per quei secondi il touchscreen chiede di attendere.
+Le vincite seguono sempre il piano (ora, minuto e secondo vincente). Il modo di avvio si può cambiare
+finché il concorso non ha giocate (dopo, bisogna azzerarlo). In modalità prova il touchscreen chiede
+sempre un codice di servizio, anche nei concorsi senza codici.
+
 ## Test delle piste (laboratorio)
 
 Nella pagina **Macchina**: eroga le piste una dopo l'altra, in ordine (tutte le attive o quelle

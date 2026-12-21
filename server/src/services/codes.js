@@ -35,6 +35,7 @@ export function drawCodes(n, existing, randomInt = crypto.randomInt) {
 
 export function generateBatch(db, contestId, input, actor, now, randomInt = crypto.randomInt) {
   const contest = getContest(db, contestId, now);
+  if (!contest.use_codes) throw new AppError('Questo concorso non usa i codici: la giocata parte con un tocco dello schermo', { code: 'NO_CODES' });
   const quantity = toInt(input.quantity, { min: 1, max: MAX_BATCH, field: 'Quantità' });
   const used = db.prepare('SELECT COUNT(*) AS n FROM codes').get().n;
   // Tetto al 50% dello spazio: oltre, indovinare un codice valido diventa troppo facile.

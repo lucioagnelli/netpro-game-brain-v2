@@ -184,7 +184,7 @@ export function contestReportPdf(db, contestId, now, out) {
     ['Giocate', num(tt.plays)],
     ['Vincite', num(tt.wins), C.win],
     ['Premi residui', num(plan.generated ? ps.remaining : contest.total_prizes), C.warn],
-    ['Codici usati', `${num(stats.codes.used)} / ${num(stats.codes.total)}`],
+    contest.use_codes ? ['Codici usati', `${num(stats.codes.used)} / ${num(stats.codes.total)}`] : ['Avvio della giocata', 'tocco'],
   ]);
 
   // ---------- Dati ----------
@@ -325,7 +325,12 @@ export function contestReportPdf(db, contestId, now, out) {
   }
 
   // ---------- Codici ----------
-  section('Codici di gioco', 'Codici numerici a 6 cifre, univoci e monouso.');
+  if (!contest.use_codes) {
+    section('Avvio della giocata', 'Concorso senza codici: la giocata parte con un tocco dello schermo.');
+    kv([['Pausa minima tra due giocate', contest.play_pause_s ? `${num(contest.play_pause_s)} secondi` : 'nessuna']]);
+  }
+  if (contest.use_codes || stats.codes.total > 0) section('Codici di gioco', 'Codici numerici a 6 cifre, univoci e monouso.');
+  if (contest.use_codes || stats.codes.total > 0) {
   kv(
     [
       ['Generati', num(stats.codes.total)],
@@ -347,6 +352,7 @@ export function contestReportPdf(db, contestId, now, out) {
     batches.map((b) => [b.label + (b.voided_at ? ' (annullato)' : ''), dateTime(b.created_at), num(b.total), num(b.used), num(b.available), b.exported_at ? dateTime(b.exported_at) : 'mai']),
     { fontSize: 8, empty: 'Nessun lotto generato.' },
   );
+  }
 
   // ---------- Refill ----------
   const multi = contest.prize_mode === 'multi';

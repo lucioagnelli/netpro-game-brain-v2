@@ -40,6 +40,8 @@ function validate(input) {
     end_date: str(input.end_date, 10),
     total_prizes: toInt(input.total_prizes, { min: 0, max: 1_000_000, field: 'Numero premi' }),
     notes: str(input.notes, 4000),
+    use_codes: input.use_codes === undefined || input.use_codes === null ? 1 : input.use_codes === false || input.use_codes === 0 || input.use_codes === '0' ? 0 : 1,
+    play_pause_s: toInt(input.play_pause_s ?? 0, { min: 0, max: 3600, field: 'Pausa tra due giocate' }),
   };
   if (c.code && !/^[A-Z0-9][A-Z0-9_-]{2,31}$/.test(c.code)) {
     throw new AppError('Codice concorso: 3-32 caratteri tra lettere, numeri, - e _');
@@ -71,7 +73,7 @@ const SUMMARY_SQL = `
     (SELECT COUNT(*) FROM codes k WHERE k.contest_id = c.id) AS codes
   FROM contests c`;
 
-const decorate = (c, now) => (c ? { ...c, status: contestStatus(c, now) } : c);
+const decorate = (c, now) => (c ? { ...c, use_codes: c.use_codes !== 0 && c.use_codes !== false, status: contestStatus(c, now) } : c);
 
 export function listContests(db, now) {
   return db.prepare(`${SUMMARY_SQL} ORDER BY c.start_date DESC`).all().map((c) => decorate(c, now));
@@ -104,8 +106,8 @@ export function createContest(db, input, actor, now) {
   return tx(db, () => {
     const { lastInsertRowid } = db
       .prepare(
-        `INSERT INTO contests (code, name, venue, city, address, start_date, end_date, total_prizes, notes, created_at, updated_at)
-         VALUES (:code, :name, :venue, :city, :address, :start_date, :end_date, :total_prizes, :notes, :now, :now)`,
+        `INSERT INTO contests (code, name, venue, city, address, start_date, end_date, total_prizes, notes, use_codes, play_pause_s, created_at, updated_at)
+         VALUES (:code, :name, :venue, :city, :address, :start_date, :end_date, :total_prizes, :notes, :use_codes, :play_pause_s, :now, :now)`,
       )
       .run({ ...c, now });
     const id = Number(lastInsertRowid);
@@ -130,15 +132,22 @@ export function updateContest(db, id, input, actor, now) {
       if (c[f] !== prev[f]) throw new AppError(`Piano vincite già generato: per cambiare ${label} bisogna prima annullare il piano`, { code: 'PLAN_LOCKED' });
     }
   }
+  // Con giocate già registrate il modo di avvio non si cambia più (registro e statistiche resterebbero incoerenti).
+  if (c.use_codes !== (prev.use_codes ? 1 : 0) && db.prepare('SELECT 1 FROM plays WHERE contest_id = ? LIMIT 1').get(prev.id)) {
+    throw new AppError('Il concorso ha già delle giocate: non si può più cambiare il modo di avvio della giocata (con o senza codice). Per cambiarlo bisogna prima azzerare il concorso.', { code: 'PLAY_MODE_LOCKED' });
+  }
   checkOverlap(db, c, prev.id);
   tx(db, () => {
     db.prepare(
       `UPDATE contests SET code=:code, name=:name, venue=:venue, city=:city, address=:address, start_date=:start_date,
-        end_date=:end_date, total_prizes=:total_prizes, notes=:notes, updated_at=:now WHERE id=:id`,
+        end_date=:end_date, total_prizes=:total_prizes, notes=:notes, use_codes=:use_codes, play_pause_s=:play_pause_s, updated_at=:now WHERE id=:id`,
     ).run({ ...c, now, id: prev.id });
     // Ripartizione manuale su giorni non più compresi nel concorso: va eliminata.
     db.prepare('DELETE FROM plan_days WHERE contest_id = ? AND (date < ? OR date > ?)').run(prev.id, c.start_date, c.end_date);
     logEvent(db, { type: 'contest.updated', actor, contestId: prev.id, message: `Dati del concorso ${c.code} aggiornati` }, now);
+    if (c.use_codes !== (prev.use_codes ? 1 : 0)) {
+      logEvent(db, { type: 'contest.play_mode', actor, contestId: prev.id, level: 'warn', message: c.use_codes ? 'Avvio della giocata: con codice di gioco' : 'Avvio della giocata: con un tocco dello schermo, senza codice' }, now);
+    }
   });
   return getContest(db, prev.id, now);
 }
