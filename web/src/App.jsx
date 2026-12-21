@@ -3,7 +3,7 @@ import { Routes, Route, Navigate, NavLink as RouterLink, useLocation } from 'rea
 import { useQueryClient } from '@tanstack/react-query';
 import { AppShell, Burger, Group, NavLink, Text, Menu, UnstyledButton, Avatar, Tooltip, Center, Loader, Badge } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
-import { IconGauge, IconTrophy, IconDeviceDesktop, IconLogout, IconKey, IconChevronDown, IconBroadcast, IconServer } from '@tabler/icons-react';
+import { IconGauge, IconTrophy, IconDeviceDesktop, IconLogout, IconKey, IconChevronDown, IconBroadcast, IconServer, IconUsers } from '@tabler/icons-react';
 import { api, useApi } from './api.js';
 import { useLive } from './live.js';
 import Login from './pages/Login.jsx';
@@ -15,6 +15,8 @@ import Telemetry from './pages/Telemetry.jsx';
 import System from './pages/System.jsx';
 import PasswordModal from './components/PasswordModal.jsx';
 import TestModeBanner from './components/TestModeBanner.jsx';
+import Users from './pages/Users.jsx';
+import { MaintenanceBanner } from './components/Maintenance.jsx';
 
 const NAV = [
   { to: '/', label: 'Dashboard', icon: IconGauge, end: true },
@@ -22,6 +24,7 @@ const NAV = [
   { to: '/macchina', label: 'Macchina', icon: IconDeviceDesktop },
   { to: '/monitoraggio', label: 'Monitoraggio remoto', icon: IconBroadcast },
   { to: '/sistema', label: 'Sistema', icon: IconServer },
+  { to: '/utenti', label: 'Utenti', icon: IconUsers, admin: true },
 ];
 
 export default function App() {
@@ -69,7 +72,10 @@ function Shell({ user }) {
           <Group gap="sm">
             <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" />
             <Text fw={800} size="lg">
-              NetworkPro <Text span c="indigo" inherit>Game Brain</Text>
+              NetworkPro{' '}
+              <Text span c="indigo" inherit>
+                Game Brain
+              </Text>
             </Text>
             {machine.data && (
               <Badge variant="light" color="gray" visibleFrom="sm">
@@ -97,6 +103,9 @@ function Shell({ user }) {
                     <Text size="sm" visibleFrom="xs">
                       {user.username}
                     </Text>
+                    <Badge size="xs" variant="light" color={user.role === 'admin' ? 'indigo' : 'gray'} visibleFrom="sm">
+                      {user.role === 'admin' ? 'Amministratore' : 'Operatore'}
+                    </Badge>
                     <IconChevronDown size={14} />
                   </Group>
                 </UnstyledButton>
@@ -115,7 +124,7 @@ function Shell({ user }) {
       </AppShell.Header>
 
       <AppShell.Navbar p="xs">
-        {NAV.map((n) => (
+        {NAV.filter((n) => !n.admin || user.role === 'admin').map((n) => (
           <NavLink
             key={n.to}
             component={RouterLink}
@@ -132,6 +141,7 @@ function Shell({ user }) {
       </AppShell.Navbar>
 
       <AppShell.Main>
+        <MaintenanceBanner />
         <TestModeBanner />
         <Routes>
           <Route path="/" element={<Dashboard />} />
@@ -140,6 +150,7 @@ function Shell({ user }) {
           <Route path="/macchina" element={<Machine />} />
           <Route path="/monitoraggio" element={<Telemetry />} />
           <Route path="/sistema" element={<System />} />
+          <Route path="/utenti" element={<Users />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </AppShell.Main>

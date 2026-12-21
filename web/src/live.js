@@ -42,6 +42,11 @@ export function useLive(enabled) {
         machineBus.dispatchEvent(new CustomEvent(msg.type, { detail: msg }));
         return;
       }
+      if (msg.type === 'maintenance') {
+        for (const k of [['maintenance'], ['touchscreen'], ['slot-test'], ['dashboard']]) pending.add(JSON.stringify(k));
+        if (!timer) timer = setTimeout(flush, 100);
+        return;
+      }
       if (msg.type === 'slot-test' || msg.type === 'kiosk-screen') {
         pending.add(JSON.stringify([msg.type === 'kiosk-screen' ? 'touchscreen' : msg.type]));
         if (!timer) timer = setTimeout(flush, 100);

@@ -1,5 +1,6 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import Maintenance from './Maintenance.jsx';
 import './kiosk.css';
 
 // Blocca menu del tocco prolungato, zoom con i gesti e trascinamenti.
@@ -74,9 +75,15 @@ function Kiosk() {
       if (st.rev !== firstRev.current && idle) return window.location.reload();
       setState(st);
       const cur = screenRef.current.name;
-      if (!st.ready && ['boot', 'cover', 'entry', 'offline'].includes(cur)) {
+      if (st.maintenance) {
+        // Manutenzione: la giocata in corso si conclude, poi il touchscreen passa alla manutenzione.
+        if (!['checking', 'win', 'error', 'maintenance'].includes(cur)) {
+          setCode('');
+          go('maintenance');
+        }
+      } else if (!st.ready && ['boot', 'cover', 'entry', 'offline', 'maintenance'].includes(cur)) {
         if (cur !== 'offline' || screenRef.current.message !== st.message) go('offline', { message: st.message });
-      } else if (st.ready && ['boot', 'offline'].includes(cur)) toCover();
+      } else if (st.ready && ['boot', 'offline', 'maintenance'].includes(cur)) toCover();
     } catch (e) {
       const message = e.status === 403 ? e.message : 'Collegamento al sistema in corso…';
       if (idle && screenRef.current.message !== message) go('offline', { message, forbidden: e.status === 403 });
@@ -92,10 +99,16 @@ function Kiosk() {
   // ---------- Pagina attuale verso il server (per gestionale e monitoraggio), mai il codice digitato ----------
   const videoOf = (name) => (name === 'win' ? state?.contest?.win : name === 'lose' ? state?.contest?.lose : null);
   useEffect(() => {
-    const body = { name: screen.name, delivery: screen.delivery, detail: screen.name === 'offline' ? screen.message : screen.name === 'error' ? screen.kind : undefined, video: !!videoOf(screen.name) && !screen.videoFailed };
+    const detail = screen.name === 'offline' ? screen.message : screen.name === 'error' ? screen.kind : screen.name === 'maintenance' ? screen.tab : undefined;
+    const body = { name: screen.name, delivery: screen.delivery, detail, video: !!videoOf(screen.name) && !screen.videoFailed };
     call('/api/kiosk/screen', body).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [screen.name, screen.delivery, screen.message, screen.kind, screen.videoFailed]);
+  }, [screen.name, screen.delivery, screen.message, screen.kind, screen.videoFailed, screen.tab]);
+  const onMaintenanceTab = useCallback((tab) => setScreen((s) => (s.name === 'maintenance' && s.tab !== tab ? { ...s, tab } : s)), []);
+  const exitMaintenance = async () => {
+    await call('/api/kiosk/maintenance/exit', {}).catch(() => {});
+    await refresh();
+  };
 
   // Cursore nascosto solo sul touchscreen vero (non nel browser di prova).
   useEffect(() => {
@@ -227,7 +240,8 @@ function Kiosk() {
           ))}
         <Preload urls={[contest?.win?.url, contest?.lose?.url]} />
         {screen.name === 'error' && <ErrorScreen kind={screen.kind} playId={screen.playId} />}
-        {state?.test && (
+        {screen.name === 'maintenance' && state?.maintenance && <Maintenance call={call} info={state.maintenance} onTab={onMaintenanceTab} onExit={exitMaintenance} />}
+        {state?.test && screen.name !== 'maintenance' && (
           <div className="k-test">
             MODALITÀ PROVA<span>giocate non valide per il concorso · fino alle {state.test.until.slice(11, 16)}</span>
           </div>
@@ -501,7 +515,15 @@ function Confetti() {
       {pieces.map((p, i) => (
         <i
           key={i}
-          style={{ left: `${p.left}%`, width: p.size, height: p.size * 0.5, background: p.color, animationDelay: `${p.delay}s`, animationDuration: `${p.dur}s`, rotate: `${p.rot}deg` }}
+          style={{
+            left: `${p.left}%`,
+            width: p.size,
+            height: p.size * 0.5,
+            background: p.color,
+            animationDelay: `${p.delay}s`,
+            animationDuration: `${p.dur}s`,
+            rotate: `${p.rot}deg`,
+          }}
         />
       ))}
     </div>

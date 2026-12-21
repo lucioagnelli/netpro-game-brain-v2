@@ -2,11 +2,12 @@ import { logEvent } from '../db.js';
 import { AppError } from '../errors.js';
 import { activeContest } from '../services/contests.js';
 import { getTestMode } from '../services/service.js';
+import { getMaintenance } from '../services/maintenance.js';
 
 /**
  * Test di laboratorio: erogazione sequenziale delle piste, una dopo l'altra, con una pausa.
- * Vietato con un concorso in corso o con la modalità prova attiva; durante il test il touchscreen
- * è fuori servizio. Un solo test alla volta; si può interrompere.
+ * Vietato con un concorso in corso o con la modalità prova attiva, salvo in modalità manutenzione
+ * (il gioco è sospeso e il concorso non viene toccato). Un solo test alla volta; si può interrompere.
  */
 export class SlotTest {
   constructor({ db, now, ctl, onChange = () => {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
@@ -25,14 +26,21 @@ export class SlotTest {
   /** Motivo per cui il test non si può avviare ora (null se si può). */
   blocker() {
     const now = this.now();
-    const c = activeContest(this.db, now);
-    if (c) return `Il concorso «${c.name}» è in corso: il test delle piste si può fare solo quando non ci sono concorsi in corso`;
-    const tm = getTestMode(this.db, now);
-    if (tm.active) return 'La modalità prova del touchscreen è attiva: terminala prima del test delle piste';
+    const why = this.contestBlocker(now);
+    if (why) return why;
     const st = this.ctl?.status();
     if (!st || st.driver === 'none') return 'La comunicazione con la macchina è disattivata';
     if (st.status !== 'connected') return 'La macchina non è collegata';
     if (st.busy || st.queue > 0) return 'La macchina sta già erogando';
+    return null;
+  }
+
+  /** Concorso in corso o modalità prova, senza manutenzione: il test non è consentito. */
+  contestBlocker(now) {
+    if (getMaintenance(this.db, now).active) return null;
+    const c = activeContest(this.db, now);
+    if (c) return `Il concorso «${c.name}» è in corso: il test delle piste si può fare solo senza concorsi in corso, oppure in modalità manutenzione`;
+    if (getTestMode(this.db, now).active) return 'La modalità prova del touchscreen è attiva: terminala prima del test delle piste';
     return null;
   }
 
@@ -44,13 +52,28 @@ export class SlotTest {
     if (this.running) throw new AppError('Un test delle piste è già in corso', { status: 409 });
     const why = this.blocker();
     if (why) throw new AppError(why, { status: 409, code: 'SLOT_TEST_BLOCKED' });
-    const enabled = this.db.prepare('SELECT code FROM machine_slots WHERE enabled = 1 ORDER BY row_idx, col_idx').all().map((r) => r.code);
+    const enabled = this.db
+      .prepare('SELECT code FROM machine_slots WHERE enabled = 1 ORDER BY row_idx, col_idx')
+      .all()
+      .map((r) => r.code);
     const list = Array.isArray(codes) && codes.length ? enabled.filter((c) => codes.map(String).includes(c)) : enabled;
     if (list.length === 0) throw new AppError('Nessuna pista attiva da provare');
     const pause = Math.min(60, Math.max(1, Number(pause_s) || 3));
     const times = Math.min(10, Math.max(1, Math.trunc(Number(repeat) || 1)));
     const steps = list.flatMap((code) => Array.from({ length: times }, () => code));
-    this.run = { status: 'running', started_at: this.now(), ended_at: null, actor, pause_s: pause, repeat: times, total: steps.length, done: 0, current: null, results: [], stop: false };
+    this.run = {
+      status: 'running',
+      started_at: this.now(),
+      ended_at: null,
+      actor,
+      pause_s: pause,
+      repeat: times,
+      total: steps.length,
+      done: 0,
+      current: null,
+      results: [],
+      stop: false,
+    };
     logEvent(this.db, { type: 'machine.slot_test', actor, level: 'warn', message: `Test delle piste avviato: ${list.length} piste × ${times}, pausa ${pause} s` }, this.now());
     this.onChange();
     this.loop(steps).catch((e) => this.finish('error', e.message));
@@ -69,9 +92,9 @@ export class SlotTest {
     for (let i = 0; i < steps.length; i++) {
       const r = this.run;
       if (r.stop) return this.finish('stopped');
-      // Un concorso potrebbe iniziare durante il test (cambio di data): ci si ferma.
-      const c = activeContest(this.db, this.now());
-      if (c) return this.finish('stopped', `Interrotto: il concorso «${c.name}» è iniziato`);
+      // Un concorso potrebbe iniziare durante il test, o la manutenzione finire con un concorso in corso: ci si ferma.
+      const why = this.contestBlocker(this.now());
+      if (why) return this.finish('stopped', `Interrotto: ${why.split(':')[0].toLowerCase()}`);
       r.current = steps[i];
       this.onChange();
       let res;

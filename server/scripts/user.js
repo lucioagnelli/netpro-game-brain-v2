@@ -1,4 +1,5 @@
-// Crea un utente o ne reimposta la password:  npm run user -- <nome>
+// Crea un utente o ne reimposta la password:  npm run user -- <nome> [--operatore | --amministratore]
+// Un nuovo utente è amministratore se non si indica il ruolo; per un utente esistente il ruolo non cambia.
 import readline from 'node:readline/promises';
 import { stdin, stdout } from 'node:process';
 import { config } from '../src/config.js';
@@ -6,9 +7,11 @@ import { openDb } from '../src/db.js';
 import { createUser } from '../src/auth.js';
 import { nowLocal } from '../src/time.js';
 
-const username = process.argv[2];
+const args = process.argv.slice(2);
+const username = args.find((a) => !a.startsWith('--'));
+const role = args.includes('--operatore') ? 'operator' : args.includes('--amministratore') ? 'admin' : null;
 if (!username) {
-  console.error('Uso: npm run user -- <nome utente>');
+  console.error('Uso: npm run user -- <nome utente> [--operatore | --amministratore]');
   process.exit(1);
 }
 let password = process.env.NPGB_PASSWORD;
@@ -26,8 +29,9 @@ if (!password) {
 }
 const db = openDb(config.dbFile);
 try {
-  const r = await createUser(db, username, password, nowLocal());
-  console.log(r.created ? `Utente "${r.username}" creato.` : `Password di "${r.username}" aggiornata.`);
+  const r = await createUser(db, username, password, nowLocal(), role);
+  const ruolo = r.role === 'admin' ? 'amministratore' : 'operatore';
+  console.log(r.created ? `Utente "${r.username}" creato (${ruolo}).` : `Password di "${r.username}" aggiornata (${ruolo}).`);
 } catch (e) {
   console.error(e.message);
   process.exit(1);

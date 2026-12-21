@@ -164,6 +164,31 @@ Le vincite seguono sempre il piano (ora, minuto e secondo vincente). Il modo di 
 finché il concorso non ha giocate (dopo, bisogna azzerarlo). In modalità prova il touchscreen chiede
 sempre un codice di servizio, anche nei concorsi senza codici.
 
+## Modalità manutenzione
+
+Si attiva dalla pagina **Macchina** (solo un **amministratore**), per un tempo scelto o senza scadenza,
+anche con un concorso in corso. Il gioco è sospeso (touchscreen e API di gioco rifiutano le giocate)
+e il concorso non viene toccato: nessuna giocata, codici e scorte invariati. Il touchscreen mostra:
+
+1. **Test delle piste**: erogazione in sequenza delle piste scelte sul disegno della macchina;
+2. **Impostazione piste**: capienza e attivazione di più piste insieme, selezionate sul disegno
+   (tocco o trascinamento); codici e molle restano al gestionale;
+3. **Giacenze**: premi rimasti / posti di ogni pista del concorso in corso;
+4. **Selezione manuale**: tastierino per scegliere una pista ed erogarla.
+
+Le erogazioni di manutenzione non sono giocate e non cambiano le giacenze: i premi vanno rimessi
+nelle piste. Dal touchscreen si esce con «Esci» (il gioco riprende); attivazioni e uscite restano
+nel registro operazioni. Il monitoraggio remoto mostra l'avviso «Macchina in manutenzione».
+
+## Utenti e ruoli
+
+- **Amministratore**: tutte le funzioni, più modalità manutenzione e pagina **Utenti** (creazione,
+  ruolo, reimpostazione della password, eliminazione; resta sempre almeno un amministratore).
+- **Operatore**: tutte le altre funzioni del gestionale.
+
+Gli utenti già esistenti sono amministratori. Da terminale:
+`npm run user -- <nome> --operatore` (oppure `--amministratore`).
+
 ## Test delle piste (laboratorio)
 
 Nella pagina **Macchina**: eroga le piste una dopo l'altra, in ordine (tutte le attive o quelle

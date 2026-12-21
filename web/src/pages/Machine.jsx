@@ -8,6 +8,7 @@ import MachineComm from './MachineComm.jsx';
 import SlotTest from './SlotTest.jsx';
 import SlotGrid from '../components/SlotGrid.jsx';
 import SlotStockSection from '../components/SlotStockSection.jsx';
+import { MaintenanceSection } from '../components/Maintenance.jsx';
 
 const BAUD = ['1200', '2400', '4800', '9600', '19200', '38400', '57600', '115200'];
 
@@ -23,6 +24,7 @@ export default function Machine() {
         <StatCard label="Capienza totale" value={fmtNum(data.summary.capacity)} hint="premi caricabili (piste attive)" color="indigo" />
         <StatCard label="Matricola" value={data.serial_number || '—'} hint={data.model || undefined} />
       </SimpleGrid>
+      <MaintenanceSection />
       <SlotStockSection />
       <SlotsEditor machine={data} />
       {/* key: il form si reinizializza solo dopo un salvataggio, non a ogni aggiornamento dei dati. */}
@@ -193,7 +195,15 @@ function SlotsEditor({ machine }) {
                     {sel.map((s) => s.code).join(', ')}
                   </Text>
                 )}
-                {single && <TextInput label="Codice selezione" description="Il numero inviato alla macchina" value={code} onChange={(e) => setCode(e.currentTarget.value.replace(/\D/g, ''))} className="mono" />}
+                {single && (
+                  <TextInput
+                    label="Codice selezione"
+                    description="Il numero inviato alla macchina"
+                    value={code}
+                    onChange={(e) => setCode(e.currentTarget.value.replace(/\D/g, ''))}
+                    className="mono"
+                  />
+                )}
                 <NumberInput
                   label={single ? 'Capienza (pezzi)' : 'Capienza per ogni pista (pezzi)'}
                   description={!single && capacity === '' ? 'Le piste selezionate hanno capienze diverse: lascia vuoto per non cambiarle' : undefined}
@@ -204,7 +214,12 @@ function SlotsEditor({ machine }) {
                   allowDecimal={false}
                   placeholder={sel.length > 1 ? 'valori diversi' : undefined}
                 />
-                <TextInput label="Molla / passo" placeholder={sel.length > 1 && spring === '' ? 'lascia vuoto per non cambiare' : 'es. passo 10, molla larga'} value={spring} onChange={(e) => setSpring(e.currentTarget.value)} />
+                <TextInput
+                  label="Molla / passo"
+                  placeholder={sel.length > 1 && spring === '' ? 'lascia vuoto per non cambiare' : 'es. passo 10, molla larga'}
+                  value={spring}
+                  onChange={(e) => setSpring(e.currentTarget.value)}
+                />
                 <Button type="submit" loading={save.isPending}>
                   Applica a {single ? 'questa pista' : `${sel.length} piste`}
                 </Button>

@@ -12,12 +12,13 @@ export const KIOSK_SCREENS = {
   lose: 'NON HAI VINTO',
   error: 'Errore: rivolgersi al personale',
   offline: 'Fuori servizio',
+  maintenance: 'Manutenzione',
 };
 export function kioskScreenLabel(s) {
   if (!s) return null;
   let t = KIOSK_SCREENS[s.name] ?? s.name;
   if (s.name === 'win') t += s.delivery === 'delivered' || s.detail === 'delivered' ? ' · premio erogato' : ' · erogazione in corso';
-  if (s.name === 'offline' && s.detail) t += ` · ${s.detail}`;
+  if ((s.name === 'offline' || s.name === 'maintenance') && s.detail) t += ` · ${s.detail}`;
   if (s.name === 'error' && s.detail === 'delivery') t = 'Errore di erogazione: rivolgersi al personale';
   if (s.video) t += ' (video)';
   return t;

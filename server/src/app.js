@@ -8,7 +8,9 @@ import { nowLocal, WEEKDAYS } from './time.js';
 import { createLiveHub } from './live.js';
 import { sendXlsx } from './excel.js';
 import { contestReportPdf } from './pdf.js';
-import { login, changePassword, requireUser, deviceKeyOk } from './auth.js';
+import { login, changePassword, requireUser, requireAdmin, deviceKeyOk } from './auth.js';
+import * as users from './services/users.js';
+import * as maintenance from './services/maintenance.js';
 import * as machine from './services/machine.js';
 import * as contests from './services/contests.js';
 import * as plan from './services/plan.js';
@@ -104,7 +106,13 @@ export function createApp({
     req.session = null;
     res.json({ ok: true });
   });
-  api.get('/auth/me', (req, res) => res.json({ user: req.session?.user ?? null }));
+  // Ruolo letto dal database: un utente eliminato perde la sessione, un cambio di ruolo vale subito.
+  api.get('/auth/me', (req, res) => {
+    const u = req.session?.user;
+    const row = u ? db.prepare('SELECT id, username, role FROM users WHERE id = ?').get(u.id) : null;
+    if (u && !row) req.session = null;
+    res.json({ user: row ?? null });
+  });
 
   // ---------- Touchscreen (/kiosk) ----------
   // Consentito al browser del Raspberry (connessione locale) e, per le prove, a un operatore che ha
@@ -121,8 +129,14 @@ export function createApp({
   // Mai il codice digitato: solo il nome della pagina.
   const REMOTE_TTL_MS = 20_000;
   const remoteScreen = () => (kioskSeen.remote && Date.now() - kioskSeen.remote.seen < REMOTE_TTL_MS ? kioskSeen.remote.screen : null);
-  app.locals.kioskInfo = () => ({ ...kioskStateNow(), last_seen: kioskSeen.at, locked: kioskGuard.lockedSeconds(), screen: kioskSeen.screen ?? null, remote_screen: remoteScreen() });
-  const SCREENS = new Set(['boot', 'cover', 'entry', 'checking', 'invalid', 'locked', 'lose', 'win', 'error', 'offline']);
+  app.locals.kioskInfo = () => ({
+    ...kioskStateNow(),
+    last_seen: kioskSeen.at,
+    locked: kioskGuard.lockedSeconds(),
+    screen: kioskSeen.screen ?? null,
+    remote_screen: remoteScreen(),
+  });
+  const SCREENS = new Set(['boot', 'cover', 'entry', 'checking', 'invalid', 'locked', 'lose', 'win', 'error', 'offline', 'maintenance']);
   const setKioskScreen = (req, input) => {
     const local = isLocal(req);
     if (!local) {
@@ -131,7 +145,14 @@ export function createApp({
       if (!wasShown && kioskSeen.remote.screen) live.emit('kiosk-screen', {});
     }
     if (!SCREENS.has(input?.name)) return;
-    const detail = input.name === 'win' ? (['pending', 'delivered'].includes(input.delivery) ? input.delivery : null) : input.name === 'offline' || input.name === 'error' ? String(input.detail ?? '').slice(0, 200) || null : null;
+    const detail =
+      input.name === 'win'
+        ? ['pending', 'delivered'].includes(input.delivery)
+          ? input.delivery
+          : null
+        : ['offline', 'error', 'maintenance'].includes(input.name)
+          ? String(input.detail ?? '').slice(0, 200) || null
+          : null;
     const prev = local ? kioskSeen.screen : kioskSeen.remote.screen;
     if (prev && prev.name === input.name && prev.detail === detail) return;
     const screen = { name: input.name, detail, video: !!input.video, since: now() };
@@ -149,7 +170,7 @@ export function createApp({
   remoteTimer.unref();
   api.use('/kiosk', (req, res, next) => {
     if (isLocal(req) || req.session?.user) return next();
-    res.status(403).json({ error: 'Il touchscreen funziona solo sul Raspberry, oppure dopo aver fatto l\'accesso al gestionale', code: 'KIOSK_FORBIDDEN' });
+    res.status(403).json({ error: "Il touchscreen funziona solo sul Raspberry, oppure dopo aver fatto l'accesso al gestionale", code: 'KIOSK_FORBIDDEN' });
   });
   api.post('/kiosk/screen', (req, res) => {
     setKioskScreen(req, req.body);
@@ -157,7 +178,8 @@ export function createApp({
   });
   api.get('/kiosk/state', (req, res) => {
     if (isLocal(req)) kioskSeen.at = now();
-    if (req.query.screen || !isLocal(req)) setKioskScreen(req, { name: String(req.query.screen ?? ''), delivery: req.query.delivery, detail: req.query.detail, video: req.query.video === '1' });
+    if (req.query.screen || !isLocal(req))
+      setKioskScreen(req, { name: String(req.query.screen ?? ''), delivery: req.query.delivery, detail: req.query.detail, video: req.query.video === '1' });
     const st = kioskStateNow();
     res.json({
       ...st,
@@ -184,7 +206,7 @@ export function createApp({
       }
       kioskGuard.reset();
       if (r.result === 'win' && ctl) ctl.deliverService(r.playId).catch((e) => console.error('Erogazione di prova', e));
-      return res.json({ result: r.result, playId: `T${r.playId}`, prizeMode: r.prizeMode, prize: r.prizeMode === 'multi' ? r.prize?.name ?? null : null, test: true });
+      return res.json({ result: r.result, playId: `T${r.playId}`, prizeMode: r.prizeMode, prize: r.prizeMode === 'multi' ? (r.prize?.name ?? null) : null, test: true });
     }
     // Codice di servizio senza modalità prova: rifiutato come un codice non valido, senza toccare i codici dei clienti.
     if (st.contest?.use_codes !== false && service.isServiceCode(db, code)) {
@@ -204,13 +226,23 @@ export function createApp({
     if (r.result === 'rejected') {
       const g = kioskGuard.fail();
       if (g.locked) {
-        logEvent(db, { type: 'kiosk.locked', level: 'warn', actor: 'touchscreen', contestId: r.contestId, message: `Touchscreen bloccato per ${g.seconds} secondi dopo troppi codici non validi di seguito` }, now());
+        logEvent(
+          db,
+          {
+            type: 'kiosk.locked',
+            level: 'warn',
+            actor: 'touchscreen',
+            contestId: r.contestId,
+            message: `Touchscreen bloccato per ${g.seconds} secondi dopo troppi codici non validi di seguito`,
+          },
+          now(),
+        );
       }
       return res.json({ result: 'invalid', locked: g.locked ? g.seconds : 0 });
     }
     kioskGuard.reset();
     if (r.result === 'win' && ctl) ctl.deliverWin(r.playId).catch((e) => console.error('Erogazione', e));
-    res.json({ result: r.result, playId: r.playId, prizeMode: r.prizeMode, prize: r.prizeMode === 'multi' ? r.prize?.name ?? null : null });
+    res.json({ result: r.result, playId: r.playId, prizeMode: r.prizeMode, prize: r.prizeMode === 'multi' ? (r.prize?.name ?? null) : null });
   });
   api.get('/kiosk/plays/:id', (req, res) => {
     if (/^T\d+$/.test(req.params.id)) {
@@ -223,10 +255,56 @@ export function createApp({
     res.json({ id: p.id, delivery: p.delivery, slot: p.slot_code });
   });
 
+  // ---------- Touchscreen in modalità manutenzione ----------
+  // Solo dal touchscreen (o da un operatore autenticato) e solo con la manutenzione attiva.
+  const kioskActor = (req) => (isLocal(req) ? 'touchscreen (manutenzione)' : `${actor(req)} (touchscreen, manutenzione)`);
+  api.use('/kiosk/maintenance', (req, res, next) => {
+    if (maintenance.getMaintenance(db, now()).active) return next();
+    res.status(409).json({ error: 'La modalità manutenzione non è attiva', code: 'NO_MAINTENANCE' });
+  });
+  api.get('/kiosk/maintenance', (req, res) => {
+    const m = machine.getMachine(db);
+    res.json({
+      maintenance: maintenance.getMaintenance(db, now()),
+      machine: { name: m.name, serial_number: m.serial_number, rows: m.rows, cols: m.cols, slots: m.slots, summary: m.summary },
+      stock: currentSlotStock(db, now()),
+      status: ctl?.status() ?? null,
+      slot_test: app.locals.slotTest?.info() ?? null,
+    });
+  });
+  api.post('/kiosk/maintenance/slots', (req, res) => {
+    // Dal touchscreen solo capienza e attivazione delle piste (codici e molle restano al gestionale).
+    const list = (Array.isArray(req.body?.slots) ? req.body.slots : []).map((s) => ({ id: s.id, capacity: s.capacity, enabled: s.enabled }));
+    const m = machine.updateSlots(db, list, kioskActor(req), now());
+    changed('machine');
+    res.json({ slots: m.slots, summary: m.summary });
+  });
+  api.post('/kiosk/maintenance/vend', async (req, res) => {
+    const code = String(req.body?.code ?? '');
+    if (!db.prepare('SELECT 1 FROM machine_slots WHERE code = ?').get(code)) throw new AppError(`La pista ${code} non esiste`, { code: 'NO_SLOT' });
+    res.json(await machineCtl().testVend(code, kioskActor(req)));
+  });
+  api.post('/kiosk/maintenance/slot-test', (req, res) => {
+    if (!app.locals.slotTest) throw new AppError('Macchina non disponibile', { status: 503 });
+    res.json(app.locals.slotTest.start(req.body ?? {}, kioskActor(req)));
+  });
+  api.post('/kiosk/maintenance/slot-test/stop', (req, res) => {
+    if (!app.locals.slotTest) throw new AppError('Macchina non disponibile', { status: 503 });
+    res.json(app.locals.slotTest.stop(kioskActor(req)));
+  });
+  // Uscita dal touchscreen: chi è davanti alla macchina può riprendere il gioco (attivarla invece richiede un amministratore).
+  api.post('/kiosk/maintenance/exit', (req, res) => {
+    if (app.locals.slotTest?.running) app.locals.slotTest.stop(kioskActor(req));
+    const m = maintenance.stopMaintenance(db, kioskActor(req), now(), { from: 'touchscreen' });
+    changed('maintenance');
+    res.json(m);
+  });
+
   // ---------- API di gioco (dispositivo con chiave, oppure operatore autenticato) ----------
   api.post('/play', (req, res) => {
     const isDevice = deviceKeyOk(req, playApiKey);
     if (!isDevice && !req.session?.user) throw new AppError('Non autorizzato', { status: 401, code: 'AUTH' });
+    maintenance.assertNotInMaintenance(db, now());
     const r = plays.play(db, { code: req.body.code, source: isDevice ? String(req.body.source ?? 'device').slice(0, 20) : 'operatore' }, now());
     changed('play', r.contestId);
     // Vincita: erogazione automatica in coda (comando Adimac, conferma). L'esito arriva in tempo reale.
@@ -250,6 +328,30 @@ export function createApp({
   });
 
   api.get('/dashboard', (req, res) => res.json(stats.dashboard(db, now())));
+
+  // ---------- Modalità manutenzione (attivazione riservata agli amministratori) ----------
+  const adminOnly = requireAdmin(db);
+  api.get('/maintenance', (req, res) => res.json({ ...maintenance.getMaintenance(db, now()), durations: maintenance.DURATIONS }));
+  api.post('/maintenance', adminOnly, (req, res) => {
+    const m = maintenance.startMaintenance(db, req.body ?? {}, actor(req), now());
+    changed('maintenance');
+    res.json(m);
+  });
+  api.delete('/maintenance', adminOnly, (req, res) => {
+    if (app.locals.slotTest?.running) app.locals.slotTest.stop(actor(req));
+    const m = maintenance.stopMaintenance(db, actor(req), now());
+    changed('maintenance');
+    res.json(m);
+  });
+
+  // ---------- Utenti (solo amministratori) ----------
+  api.get('/users', adminOnly, (req, res) => res.json({ users: users.listUsers(db), roles: users.ROLES }));
+  api.post('/users', adminOnly, async (req, res) => res.status(201).json(await users.addUser(db, req.body ?? {}, actor(req), now())));
+  api.put('/users/:id', adminOnly, async (req, res) => res.json(await users.updateUser(db, req.params.id, req.body ?? {}, actor(req), now())));
+  api.delete('/users/:id', adminOnly, (req, res) => {
+    users.deleteUser(db, req.params.id, req.session.user.id, actor(req), now());
+    res.json({ ok: true });
+  });
 
   // ---------- Monitoraggio remoto (MQTT) ----------
   const tele = () => app.locals.telemetry ?? telemetry;
@@ -561,7 +663,7 @@ export function createApp({
     const rows = plays.exportPlays(db, c.id).map((p) => ({
       ...p,
       result: RESULT_IT[p.result],
-      reason: p.reason ? plays.REASONS[p.reason] ?? p.reason : '',
+      reason: p.reason ? (plays.REASONS[p.reason] ?? p.reason) : '',
       delivery: DELIVERY_IT[p.delivery] ?? '',
     }));
     await sendXlsx(res, `giocate-${c.code}.xlsx`, [

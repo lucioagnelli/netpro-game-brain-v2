@@ -8,6 +8,7 @@ import { logEvent } from '../db.js';
 import { AppError } from '../errors.js';
 import { activeContest, getContest } from './contests.js';
 import { getTestMode } from './service.js';
+import { getMaintenance } from './maintenance.js';
 
 /** Formati accettati per la copertina del touchscreen. */
 export const COVER_TYPES = {
@@ -48,7 +49,8 @@ export function probeMedia(file, kind) {
       if (width > height) info.warnings.push(`L'immagine è orizzontale (${width}×${height}): lo schermo è verticale 1080×1920, ai lati resteranno bande nere.`);
       else if (Math.abs(width / height - 1080 / 1920) > 0.02) info.warnings.push(`Proporzioni ${width}×${height} diverse da 1080×1920: resteranno bande nere.`);
       if (kind === 'video') {
-        if (v.codec_name !== 'h264') info.warnings.push(`Codec video ${v.codec_name}: il Raspberry decodifica in hardware solo H.264, il video potrebbe scattare. Esportarlo in MP4 H.264.`);
+        if (v.codec_name !== 'h264')
+          info.warnings.push(`Codec video ${v.codec_name}: il Raspberry decodifica in hardware solo H.264, il video potrebbe scattare. Esportarlo in MP4 H.264.`);
         if (width * height > 1080 * 1920) info.warnings.push(`Risoluzione ${width}×${height} superiore a 1080×1920: il Raspberry potrebbe non riprodurlo fluidamente.`);
         if (info.audio) info.warnings.push("Il video contiene l'audio: sul touchscreen viene riprodotto senza suono.");
       }
@@ -62,7 +64,13 @@ export function probeMedia(file, kind) {
  * dimensione e spazio libero, lo analizza con ffprobe e lo rende visibile solo quando è completo.
  */
 async function receiveMedia(mediaDir, req, { types, prefix, fallbackName, what }) {
-  const type = types[String(req.get('content-type') ?? '').split(';')[0].trim().toLowerCase()];
+  const type =
+    types[
+      String(req.get('content-type') ?? '')
+        .split(';')[0]
+        .trim()
+        .toLowerCase()
+    ];
   if (!type) throw new AppError(what, { status: 415, code: 'MEDIA_TYPE' });
   const declared = Number(req.get('content-length'));
   if (declared > MAX_COVER_BYTES) throw new AppError(`File troppo grande: massimo ${MAX_COVER_BYTES / 1024 / 1024} MB`, { status: 413, code: 'TOO_LARGE' });
@@ -163,7 +171,14 @@ export async function saveResultVideo(db, mediaDir, contestId, kind, req, actor,
   if (info.duration && info.duration > 20) info.warnings.push(`Durata ${Math.round(info.duration)} s: il touchscreen resta occupato per tutta la durata del video.`);
   if (info.audio) info.warnings.push("Il video contiene l'audio: viene riprodotto con il suono.");
   const old = contest[`${k}_file`];
-  db.prepare(`UPDATE contests SET ${k}_mode = 'video', ${k}_file = ?, ${k}_name = ?, ${k}_size = ?, ${k}_info = ?, ${k}_at = ? WHERE id = ?`).run(file, name, size, JSON.stringify(info), now, contest.id);
+  db.prepare(`UPDATE contests SET ${k}_mode = 'video', ${k}_file = ?, ${k}_name = ?, ${k}_size = ?, ${k}_info = ?, ${k}_at = ? WHERE id = ?`).run(
+    file,
+    name,
+    size,
+    JSON.stringify(info),
+    now,
+    contest.id,
+  );
   if (old) fs.rmSync(path.join(mediaDir, path.basename(old)), { force: true });
   logEvent(db, { type: 'kiosk.result', actor, contestId: contest.id, message: `Schermata ${RESULT_LABEL[k]}: video ${name} (${(size / 1024 / 1024).toFixed(1)} MB)` }, now);
   return getKioskSettings(db, contest.id, now);
@@ -191,7 +206,11 @@ export function updateKioskSettings(db, contestId, input, actor, now) {
     if (!['generated', 'video'].includes(mode)) throw new AppError('Modalità non valida');
     if (mode === 'video' && !contest[`${k}_file`]) throw new AppError(`Carica prima il video della schermata ${RESULT_LABEL[k]}`);
     db.prepare(`UPDATE contests SET ${k}_mode = ? WHERE id = ?`).run(mode, contest.id);
-    logEvent(db, { type: 'kiosk.settings', actor, contestId: contest.id, message: `Schermata ${RESULT_LABEL[k]}: ${mode === 'video' ? 'video caricato' : 'generata dal touchscreen'}` }, now);
+    logEvent(
+      db,
+      { type: 'kiosk.settings', actor, contestId: contest.id, message: `Schermata ${RESULT_LABEL[k]}: ${mode === 'video' ? 'video caricato' : 'generata dal touchscreen'}` },
+      now,
+    );
   }
   return getKioskSettings(db, contest.id, now);
 }
@@ -201,7 +220,9 @@ const coverOf = (c) => (c.cover_file ? { url: `/media/${c.cover_file}`, type: c.
 const resultOf = (c, k) => (c[`${k}_mode`] === 'video' && c[`${k}_file`] ? { url: `/media/${c[`${k}_file`]}`, type: 'video' } : null);
 const resultSettings = (c, k) => ({
   mode: c[`${k}_mode`] === 'video' && c[`${k}_file`] ? 'video' : 'generated',
-  video: c[`${k}_file`] ? { url: `/media/${c[`${k}_file`]}`, name: c[`${k}_name`], size: c[`${k}_size`], uploaded_at: c[`${k}_at`], info: c[`${k}_info`] ? JSON.parse(c[`${k}_info`]) : null } : null,
+  video: c[`${k}_file`]
+    ? { url: `/media/${c[`${k}_file`]}`, name: c[`${k}_name`], size: c[`${k}_size`], uploaded_at: c[`${k}_at`], info: c[`${k}_info`] ? JSON.parse(c[`${k}_info`]) : null }
+    : null,
 });
 
 export function getKioskSettings(db, contestId, now) {
@@ -209,15 +230,14 @@ export function getKioskSettings(db, contestId, now) {
   return {
     contest_id: c.id,
     invite: !!c.kiosk_invite,
-    cover: c.cover_file
-      ? { ...coverOf(c), name: c.cover_name, size: c.cover_size, uploaded_at: c.cover_at, info: c.cover_info ? JSON.parse(c.cover_info) : null }
-      : null,
+    cover: c.cover_file ? { ...coverOf(c), name: c.cover_name, size: c.cover_size, uploaded_at: c.cover_at, info: c.cover_info ? JSON.parse(c.cover_info) : null } : null,
     win: resultSettings(c, 'win'),
     lose: resultSettings(c, 'lose'),
   };
 }
 
 const NOT_READY = {
+  MAINTENANCE: 'La macchina è in manutenzione',
   NO_CONTEST: 'Nessun concorso in corso oggi',
   NO_PLAN: 'Il piano vincite del concorso in corso non è stato generato',
   CLOCK: "L'orologio del Raspberry non è sincronizzato (manca la connessione a internet)",
@@ -233,8 +253,10 @@ export function kioskState(db, now, { machine, clockOk }) {
   // Modalità prova: il touchscreen gioca sul concorso in prova anche fuori dalle date e senza piano.
   const tm = getTestMode(db, now);
   const c = tm.active ? getContest(db, tm.contest_id, now) : activeContest(db, now);
+  const mt = getMaintenance(db, now);
   let reason = null;
-  if (!clockOk) reason = 'CLOCK';
+  if (mt.active) reason = 'MAINTENANCE';
+  else if (!clockOk) reason = 'CLOCK';
   else if (!c) reason = 'NO_CONTEST';
   else if (!tm.active && !c.plan_generated_at) reason = 'NO_PLAN';
   else if (!machine || machine.driver === 'none') reason = 'MACHINE_OFF';
@@ -244,8 +266,22 @@ export function kioskState(db, now, { machine, clockOk }) {
     ready: !reason,
     reason,
     message: reason ? NOT_READY[reason] : null,
-    contest: c ? { id: c.id, name: c.name, venue: c.venue, prize_mode: c.prize_mode, use_codes: !!c.use_codes, play_pause_s: c.play_pause_s ?? 0, cover: coverOf(c), invite: !!c.kiosk_invite, win: resultOf(c, 'win'), lose: resultOf(c, 'lose') } : null,
+    contest: c
+      ? {
+          id: c.id,
+          name: c.name,
+          venue: c.venue,
+          prize_mode: c.prize_mode,
+          use_codes: !!c.use_codes,
+          play_pause_s: c.play_pause_s ?? 0,
+          cover: coverOf(c),
+          invite: !!c.kiosk_invite,
+          win: resultOf(c, 'win'),
+          lose: resultOf(c, 'lose'),
+        }
+      : null,
     test: tm.active ? { until: tm.until } : null,
+    maintenance: mt.active ? { since: mt.since, by: mt.by, until: mt.until } : null,
   };
 }
 

@@ -30,6 +30,7 @@ const SCREEN_COLOR = {
   error: '#e03131',
   offline: '#e03131',
   boot: '#495057',
+  maintenance: '#e8590c',
 };
 
 /** Testo su più righe (SVG non va a capo da solo). */
@@ -47,7 +48,7 @@ function wrap(text, max) {
   return lines;
 }
 
-function Slots({ rows, cols, slots }) {
+function Slots({ rows, cols, slots, mode, selected, highlight }) {
   const cw = WIN.w / cols;
   const ch = WIN.h / rows;
   const label = Math.min(44, ch * 0.24); // spazio per il numero della pista sotto la casella
@@ -65,7 +66,14 @@ function Slots({ rows, cols, slots }) {
       let color = '#adb5bd';
       let text = '—';
       let title = `Pista ${s.code}: non usata`;
-      if (s.idle) {
+      if (mode === 'capacity') {
+        // Impostazione delle piste: capienza (o OFF se disattivata).
+        fill = s.enabled ? '#e7f5ff' : '#f1f3f5';
+        stroke = s.enabled ? '#4dabf7' : '#ced4da';
+        color = s.enabled ? '#1864ab' : '#adb5bd';
+        text = s.enabled ? String(s.capacity) : 'OFF';
+        title = `Pista ${s.code}: ${s.enabled ? `capienza ${s.capacity}` : 'disattivata'}`;
+      } else if (s.idle) {
         fill = s.enabled ? '#f1f3f5' : '#f8f9fa';
         stroke = s.enabled ? '#adb5bd' : '#dee2e6';
         color = '#868e96';
@@ -86,14 +94,37 @@ function Slots({ rows, cols, slots }) {
         title = `Pista ${s.code}${s.prize ? ` · ${s.prize.name}` : ''}: ${s.stock} premi su ${s.capacity} posti`;
       }
       const fs = Math.min(size * 0.42, (size * 1.5) / Math.max(3, text.length));
+      const isSel = selected?.has(s.code);
+      const isHi = highlight === s.code;
       out.push(
-        <g key={`${r}-${c}`}>
+        <g key={`${r}-${c}`} data-slot={s.code}>
           <title>{title}</title>
+          {(isSel || isHi) && (
+            <rect
+              x={x - 9}
+              y={y - 9}
+              width={size + 18}
+              height={size + 18}
+              rx={size * 0.16}
+              fill={isHi ? 'rgba(28,126,214,.18)' : 'rgba(250,176,5,.28)'}
+              stroke={isHi ? '#1c7ed6' : '#f59f00'}
+              strokeWidth={8}
+              className={isHi ? 'mf-live' : undefined}
+            />
+          )}
           <rect x={x} y={y} width={size} height={size} rx={size * 0.1} fill={fill} stroke={stroke} strokeWidth={3} />
           <text x={x + size / 2} y={y + size / 2} fill={color} fontSize={fs} fontWeight={700} textAnchor="middle" dominantBaseline="central">
             {text}
           </text>
-          <text x={x + size / 2} y={y + size + label * 0.62} fill="#343a40" fontSize={label * 0.78} fontWeight={600} textAnchor="middle" dominantBaseline="central">
+          <text
+            x={x + size / 2}
+            y={y + size + label * 0.62}
+            fill={isSel || isHi ? '#000' : '#343a40'}
+            fontSize={label * 0.78}
+            fontWeight={isSel || isHi ? 800 : 600}
+            textAnchor="middle"
+            dominantBaseline="central"
+          >
             {s.code}
           </text>
         </g>,
@@ -111,7 +142,7 @@ function Touchscreen({ ts }) {
   const lines = wrap(label, 11);
   const inner = { x: TS.x + 10, y: TS.y + 10, w: TS.w - 20, h: TS.h - 20 };
   const cy = inner.y + inner.h / 2 - ((lines.length - 1) * 40) / 2;
-  const live = screen && (screen.name === 'entry' || screen.name === 'checking');
+  const live = screen && (screen.name === 'entry' || screen.name === 'checking' || screen.name === 'maintenance');
   return (
     <g>
       <title>{`Touchscreen: ${label}${remote ? ` · browser di prova: ${kioskScreenLabel(remote)}` : ''}`}</title>
@@ -147,16 +178,20 @@ function Touchscreen({ ts }) {
  * slots: [{ row_idx, col_idx, code, capacity, used, stock, enabled, idle, prize }]
  *   idle = nessun concorso in corso: si mostrano solo i posti.
  * kiosk: { screen, remote_screen } pagina attuale del touchscreen (e del browser di prova).
+ * Facoltativi (manutenzione dal touchscreen):
+ *   mode = 'capacity': le caselle mostrano la capienza (OFF se la pista è disattivata);
+ *   selected: Set dei codici delle piste selezionate (bordo giallo); highlight: codice della pista
+ *   in erogazione (bordo blu). Ogni pista ha l'attributo data-slot con il suo codice.
  */
-export default function MachineFrontView({ rows, cols, slots, kiosk }) {
+export default function MachineFrontView({ rows, cols, slots, kiosk, mode = 'stock', selected = null, highlight = null, className = '', ...rest }) {
   const vents = Array.from({ length: 9 }, (_, i) => i);
   return (
-    <svg viewBox={`-4 -4 ${W + 8} ${H + 8}`} className="machine-front" role="img" aria-label="Vista frontale della macchina">
+    <svg viewBox={`-4 -4 ${W + 8} ${H + 8}`} className={`machine-front ${className}`} role="img" aria-label="Vista frontale della macchina" {...rest}>
       {/* Anta superiore */}
       <rect x={0} y={0} width={W} height={UPPER_H} rx={6} fill="#b5b8bb" stroke="#212529" strokeWidth={5} />
       {/* Vano piste (vetro) */}
       <rect x={WIN.x} y={WIN.y} width={WIN.w} height={WIN.h} fill="#f8f9fa" stroke="#343a40" strokeWidth={4} />
-      {rows && cols ? <Slots rows={rows} cols={cols} slots={slots} /> : null}
+      {rows && cols ? <Slots rows={rows} cols={cols} slots={slots} mode={mode} selected={selected} highlight={highlight} /> : null}
       <Touchscreen ts={kiosk} />
       {/* Parte bassa con lo sportello di ritiro */}
       <rect x={0} y={UPPER_H} width={W} height={LOWER_H} fill="#b5b8bb" stroke="#212529" strokeWidth={5} />

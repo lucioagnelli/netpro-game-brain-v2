@@ -271,7 +271,7 @@ export class Telemetry extends EventEmitter {
   notify(type) {
     if (!this.client?.connected) return;
     if (type === 'machine-log' || type === 'telemetry' || type === 'slot-test') return;
-    if (type === 'machine-status' || type === 'machine' || type === 'kiosk-screen') {
+    if (type === 'machine-status' || type === 'machine' || type === 'kiosk-screen' || type === 'maintenance') {
       if (this.statusTimer) return;
       const wait = Math.max(0, STATUS_THROTTLE_MS - (Date.now() - this.lastStatusAt));
       this.statusTimer = setTimeout(() => {
