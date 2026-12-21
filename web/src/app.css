@@ -203,3 +203,21 @@ body {
 .kiosk-preview-lose {
   background: radial-gradient(circle at 50% 35%, #2b3a6b 0%, #0b1020 75%);
 }
+
+/* Vista frontale della macchina (dashboard) */
+.machine-front {
+  display: block;
+  width: 100%;
+  max-width: 560px;
+  height: auto;
+  margin: 0 auto;
+  font-family: inherit;
+}
+.machine-front .mf-live {
+  animation: mf-live 1.4s ease-in-out infinite;
+}
+@keyframes mf-live {
+  50% {
+    opacity: 0.7;
+  }
+}
