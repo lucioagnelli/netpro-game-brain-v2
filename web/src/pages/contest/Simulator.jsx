@@ -242,10 +242,21 @@ function Result({ sim }) {
   const now = timeAt(cursor);
   const nextRefill = ev.slice(n).find((e) => e.k === 'refill');
   const nextWin = ev.slice(n).find((e) => e.k === 'win' || e.k === 'empty');
-  const recent = ev
-    .slice(Math.max(0, n - 8), n)
-    .reverse()
-    .filter((e) => e.k !== 'load' || n <= 8);
+  // Giocate non vincenti fino al cursore (posizioni singole se disponibili, altrimenti per intervallo).
+  const pl = sim.plays;
+  const loseN = useMemo(() => {
+    if (!pl) return 0;
+    if (pl.lose_xs) return upper(pl.lose_xs, cursor);
+    const full = Math.floor(cursor / pl.bucket_s);
+    return pl.lose.slice(0, full).reduce((a, b) => a + b, 0) + Math.round((pl.lose[full] ?? 0) * ((cursor % pl.bucket_s) / pl.bucket_s));
+  }, [pl, cursor]);
+  const losing = pl?.lose_xs
+    ? pl.lose_xs.slice(Math.max(0, loseN - 8), loseN).map((x) => {
+        const t = timeAt(x);
+        return { k: 'lose', x, t: `${t.date} ${t.time}` };
+      })
+    : [];
+  const recent = [...ev.slice(Math.max(0, n - 8), n).filter((e) => e.k !== 'load' || n <= 8), ...losing].sort((a, b) => b.x - a.x).slice(0, 8);
   const highlight = state.lastWin && cursor - state.lastWin.x < 900 ? state.lastWin.slot : null;
   const slots = sim.machine.slots.map((x) => ({ ...x, idle: false, stock: x.used ? state.stock.get(x.code) : null }));
 
@@ -283,7 +294,7 @@ function Result({ sim }) {
           value={sim.params.traffic === 'plays' ? fmtNum(s.plays) : 'nessuna'}
           hint={
             sim.params.traffic === 'plays'
-              ? `attesa media di un momento ${fmtDuration(s.wait_avg_s)}${s.codes != null ? ` · codici generati ${fmtNum(s.codes)}` : ''}`
+              ? `${fmtNum(s.losing)} non vincenti · attesa media di un momento ${fmtDuration(s.wait_avg_s)}${s.codes != null ? ` · codici generati ${fmtNum(s.codes)}` : ''}`
               : 'ogni momento è vinto appena scatta'
           }
           icon={IconClockHour4}
@@ -382,6 +393,7 @@ function Result({ sim }) {
                 <Info label="Premi erogati" value={`${fmtNum(state.wins)} / ${fmtNum(s.wins)}`} />
                 <Info label="Refill fatti" value={`${fmtNum(state.refills)} / ${fmtNum(s.refills)}`} />
                 <Info label="Vincite a macchina vuota" value={fmtNum(state.empty)} color={state.empty ? 'red' : undefined} />
+                {pl && <Info label="Giocate finora" value={`${fmtNum(loseN + state.wins + state.empty)} · non vincenti ${fmtNum(loseN)}`} />}
                 <Info
                   label="Prossimo refill"
                   value={
@@ -431,6 +443,18 @@ function Result({ sim }) {
   );
 }
 
+/** Quanti valori dell'array ordinato sono <= x. */
+function upper(arr, x) {
+  let lo = 0;
+  let hi = arr.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (arr[mid] <= x) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 function Info({ label, value, color }) {
   return (
     <div>
@@ -453,6 +477,7 @@ function EventRow({ e }) {
     win: { icon: IconGift, color: 'teal', text: `Vincita: premio dalla pista ${e.slot}${P}` },
     empty: { icon: IconAlertTriangle, color: 'red', text: `Vincita a macchina vuota${P}` },
     lost: { icon: IconClockHour4, color: 'gray', text: `Momento vincente non giocato${P}` },
+    lose: { icon: IconPlayerPlay, color: 'gray', text: 'Giocata non vincente' },
   }[e.k];
   const Icon = rows.icon;
   return (
@@ -474,7 +499,9 @@ function Timeline({ sim, cursor, onSeek }) {
   const W = 1000;
   const TOP = 14;
   const CH = 110; // altezza del grafico della scorta
-  const H = TOP + CH + 46;
+  const PH = sim.plays ? 44 : 0; // istogramma delle giocate sotto la scorta
+  const B = TOP + CH + (PH ? PH + 8 : 0); // base per giorni e refill
+  const H = B + 46;
   const T = Math.max(1, sim.total_x);
   const X = (x) => (x / T) * W;
   const cap = Math.max(1, sim.machine.capacity);
@@ -521,14 +548,15 @@ function Timeline({ sim, cursor, onSeek }) {
       {openDays.map((d, i) => (
         <g key={d.date}>
           <rect x={X(d.x0)} y={TOP} width={Math.max(0, X(d.x1) - X(d.x0))} height={CH} fill={i % 2 ? '#f8f9fa' : '#fff'} />
-          <line x1={X(d.x0)} x2={X(d.x0)} y1={TOP} y2={TOP + CH + 6} stroke="#dee2e6" />
+          <line x1={X(d.x0)} x2={X(d.x0)} y1={TOP} y2={B + 6} stroke="#dee2e6" />
           {i % every === 0 && (
-            <text x={X(d.x0) + 3} y={TOP + CH + 20} fontSize={11} fill="#868e96">
+            <text x={X(d.x0) + 3} y={B + 20} fontSize={11} fill="#868e96">
               {weekday(d.date)} {dm(d.date)}
             </text>
           )}
         </g>
       ))}
+      {PH > 0 && <PlaysBars plays={sim.plays} X={X} y0={TOP + CH + 6} h={PH} />}
       <path d={path.area} fill="rgba(18,184,134,.18)" />
       <path d={path.line} fill="none" stroke="#12b886" strokeWidth={1.6} />
       <text x={4} y={TOP + 10} fontSize={10} fill="#868e96">
@@ -538,7 +566,7 @@ function Timeline({ sim, cursor, onSeek }) {
         <g key={`r${i}`}>
           <title>{`Refill ${e.t.slice(8, 10)}/${e.t.slice(5, 7)} ${e.t.slice(11, 16)}: +${e.q} pezzi${e.prize ? ` (${e.prize})` : ''}`}</title>
           <line x1={X(e.x)} x2={X(e.x)} y1={TOP} y2={TOP + CH} stroke="#fd7e14" strokeWidth={1.5} strokeDasharray="3 2" />
-          <path d={`M${X(e.x) - 5} ${TOP + CH + 34} L${X(e.x) + 5} ${TOP + CH + 34} L${X(e.x)} ${TOP + CH + 26} Z`} fill="#fd7e14" />
+          <path d={`M${X(e.x) - 5} ${B + 34} L${X(e.x) + 5} ${B + 34} L${X(e.x)} ${B + 26} Z`} fill="#fd7e14" />
         </g>
       ))}
       {empties.map((e, i) => (
@@ -547,9 +575,42 @@ function Timeline({ sim, cursor, onSeek }) {
       <line x1={X(cursor)} x2={X(cursor)} y1={4} y2={H - 4} stroke="#1c7ed6" strokeWidth={2.5} />
       <circle cx={X(cursor)} cy={6} r={5} fill="#1c7ed6" />
       <text x={W - 4} y={H - 4} fontSize={10} fill="#adb5bd" textAnchor="end">
-        ▲ refill · solo ore di apertura
+        {PH ? (
+          <>
+            <tspan fill="#adb5bd">■</tspan> giocate non vincenti <tspan fill="#12b886">■</tspan> vincenti ·{' '}
+          </>
+        ) : null}
+        <tspan fill="#fd7e14">▲</tspan> refill · solo ore di apertura
       </text>
     </svg>
+  );
+}
+
+/** Giocate per intervallo: non vincenti (grigio) e vincenti (verde), impilate. */
+function PlaysBars({ plays, X, y0, h }) {
+  const max = Math.max(1, ...plays.lose.map((l, i) => l + plays.win[i]));
+  const w = Math.max(0.6, X(plays.bucket_s) - 0.4);
+  return (
+    <g>
+      <rect x={0} y={y0} width={1000} height={h} fill="#f8f9fa" />
+      {plays.lose.map((l, i) => {
+        const wn = plays.win[i];
+        if (!l && !wn) return null;
+        const hl = (l / max) * h;
+        const hw = (wn / max) * h;
+        const x = X(i * plays.bucket_s);
+        return (
+          <g key={i}>
+            <title>{`${l} giocate non vincenti, ${wn} vincenti`}</title>
+            <rect x={x} y={y0 + h - hl} width={w} height={hl} fill="#adb5bd" />
+            {wn > 0 && <rect x={x} y={y0 + h - hl - hw} width={w} height={hw} fill="#12b886" />}
+          </g>
+        );
+      })}
+      <text x={4} y={y0 + 10} fontSize={10} fill="#868e96">
+        giocate (max {max} ogni {Math.round(plays.bucket_s / 60)} min)
+      </text>
+    </g>
   );
 }
 
@@ -564,6 +625,7 @@ function Daily({ sim, onSeek }) {
             <Table.Tr>
               <Table.Th>Giorno</Table.Th>
               {plays && <Table.Th ta="right">Giocate</Table.Th>}
+              {plays && <Table.Th ta="right">Non vincenti</Table.Th>}
               <Table.Th ta="right">Premi erogati</Table.Th>
               <Table.Th ta="right">A macchina vuota</Table.Th>
               {plays && <Table.Th ta="right">Momenti non giocati</Table.Th>}
@@ -585,6 +647,7 @@ function Daily({ sim, onSeek }) {
                   {d.closed ? ' · chiuso' : ''}
                 </Table.Td>
                 {plays && <Table.Td ta="right">{fmtNum(d.plays)}</Table.Td>}
+                {plays && <Table.Td ta="right">{fmtNum(d.losing)}</Table.Td>}
                 <Table.Td ta="right">{fmtNum(d.wins)}</Table.Td>
                 <Table.Td ta="right" c={d.empty ? 'red' : undefined} fw={d.empty ? 700 : undefined}>
                   {fmtNum(d.empty)}

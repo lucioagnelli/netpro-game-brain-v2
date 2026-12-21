@@ -148,7 +148,7 @@ export function simulateContest(db, contestId, input, now) {
   const machineStock = () => slots.reduce((a, s) => a + (s.stock ?? 0), 0);
 
   const events = [];
-  const daily = new Map(days.map((d) => [d.date, { date: d.date, closed: d.closed, plays: 0, wins: 0, empty: 0, lost: 0, refills: 0, pieces: 0, stock_end: null }]));
+  const daily = new Map(days.map((d) => [d.date, { date: d.date, closed: d.closed, plays: 0, losing: 0, wins: 0, empty: 0, lost: 0, refills: 0, pieces: 0, stock_end: null }]));
   const dayRow = (t) => daily.get(dayOf(t));
 
   /** Carico: un pezzo alla volta nella pista con più spazio libero (come chi riempie la macchina). */
@@ -175,6 +175,7 @@ export function simulateContest(db, contestId, input, now) {
   // ---------- Vincite: quando ogni momento viene vinto ----------
   const wins = []; // { t, moment }
   let plays = 0;
+  const loseXs = []; // posizioni delle giocate non vincenti sulla linea del tempo
   let unassigned = 0;
   const lostMoments = [];
   if (p.traffic === 'instant') {
@@ -198,6 +199,11 @@ export function simulateContest(db, contestId, input, now) {
         plays++;
         daily.get(d.date).plays++;
         if (queue.length) wins.push({ t, m: queue.shift() });
+        else {
+          // Giocata non vincente: nessun momento vincente da assegnare.
+          loseXs.push(d.x0 + (sec - d.o));
+          daily.get(d.date).losing++;
+        }
       }
       // Momenti scattati in questa giornata dopo l'ultima giocata.
       while (qi < moments.length && dayOf(moments[qi].win_at) <= d.date) queue.push(moments[qi++]);
@@ -313,6 +319,7 @@ export function simulateContest(db, contestId, input, now) {
     groups: [...groups.values()].map((g) => ({ key: g.key, prize: g.prize, capacity: g.capacity, slots: g.slots.length, moments: g.total, threshold: g.threshold })),
     days: days.map(({ o, c, ...d }) => d),
     total_x: totalX,
+    plays: playsTimeline(p, loseXs, events, totalX),
     events,
     daily: [...daily.values()],
     summary: {
@@ -322,6 +329,7 @@ export function simulateContest(db, contestId, input, now) {
       lost: lostMoments.length,
       unassigned,
       plays: p.traffic === 'plays' ? plays : won + events.filter((e) => e.k === 'empty').length,
+      losing: loseXs.length,
       initial,
       refills: refills.length,
       refill_pieces: refills.reduce((a, e) => a + e.q, 0),
@@ -332,4 +340,24 @@ export function simulateContest(db, contestId, input, now) {
       codes: contest.use_codes ? db.prepare("SELECT COUNT(*) AS n FROM codes WHERE contest_id = ? AND status != 'void'").get(contest.id).n : null,
     },
   };
+}
+
+/** Massimo di giocate non vincenti inviate una per una (oltre, solo i conteggi per intervallo). */
+const MAX_LOSE_XS = 40000;
+
+/**
+ * Giocate sulla linea del tempo (solo con le giocate al giorno): per intervalli di almeno 15 minuti
+ * di apertura (al massimo ~400 barre), giocate non vincenti e vincenti; più le posizioni delle singole
+ * giocate non vincenti, se non sono troppe.
+ */
+function playsTimeline(p, loseXs, events, totalX) {
+  if (p.traffic !== 'plays') return null;
+  const step = Math.max(900, Math.ceil(totalX / 400 / 900) * 900);
+  const n = Math.max(1, Math.ceil(totalX / step));
+  const lose = new Array(n).fill(0);
+  const win = new Array(n).fill(0);
+  const at = (x) => Math.min(n - 1, Math.floor(x / step));
+  for (const x of loseXs) lose[at(x)]++;
+  for (const e of events) if (e.k === 'win' || e.k === 'empty') win[at(e.x)]++;
+  return { bucket_s: step, lose, win, losing: loseXs.length, lose_xs: loseXs.length <= MAX_LOSE_XS ? loseXs : null };
 }

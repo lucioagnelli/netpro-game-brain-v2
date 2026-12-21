@@ -80,6 +80,22 @@ test('con le giocate al giorno: momenti vinti dalla giocata successiva, persi a 
     carry.summary.plays,
     carry.daily.reduce((a, d) => a + d.plays, 0),
   );
+  // Giocate non vincenti: tutte le giocate tranne quelle che hanno vinto un momento.
+  assert.equal(carry.summary.losing, carry.summary.plays - carry.summary.wins - carry.summary.empty);
+  assert.equal(carry.plays.lose_xs.length, carry.summary.losing);
+  assert.equal(
+    carry.plays.lose.reduce((a, b) => a + b, 0),
+    carry.summary.losing,
+  );
+  assert.equal(
+    carry.plays.win.reduce((a, b) => a + b, 0),
+    carry.summary.wins + carry.summary.empty,
+  );
+  assert.equal(
+    carry.daily.reduce((a, d) => a + d.losing, 0),
+    carry.summary.losing,
+  );
+  assert.equal(simulateContest(db, c.id, {}, T0).plays, null, 'senza giocate al giorno non ci sono giocate non vincenti');
   replay(carry);
 
   db.prepare("UPDATE contests SET rollover = 'same_day' WHERE id = ?").run(c.id);

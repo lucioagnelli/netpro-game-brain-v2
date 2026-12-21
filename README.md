@@ -178,7 +178,8 @@ Ipotesi da indicare (non fanno parte del concorso):
 - **Nuova estrazione**: ripete la simulazione con un'altra sequenza casuale.
 
 Risultato: premi erogati, refill e pezzi caricati, vincite a macchina vuota, momenti non giocati,
-codici necessari; linea del tempo (solo ore di apertura) con la scorta, i refill e i vuoti, da
+codici necessari; linea del tempo (solo ore di apertura) con la scorta, i refill, i vuoti e (con le
+giocate al giorno) l'istogramma delle giocate non vincenti e vincenti, da
 riprodurre con Play o da scorrere; la macchina con le piste in ogni momento; tabella giorno per giorno.
 
 ## Modalità manutenzione
