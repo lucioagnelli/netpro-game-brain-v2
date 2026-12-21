@@ -21,6 +21,13 @@ Gira su un Raspberry Pi collegato a **una** macchina; i concorsi si susseguono s
   (l'erogazione che troverebbe la macchina vuota) e i pezzi da caricare; grafico della scorta giorno
   per giorno. Registro di carico iniziale, refill e rettifiche: durante il concorso la previsione
   parte dalla scorta reale (caricati − erogati).
+- **Refill secondo il piano** (opzione del concorso, scheda Refill): l'operatore segue il calendario
+  dei refill senza registrare nulla. Il gestionale considera fatti il carico iniziale (piste piene,
+  senza superare i premi del concorso) e un refill fino alla capienza ogni volta che una vincita porta
+  la scorta alla soglia della regola. Scorte delle piste, scelta della pista e previsione usano questi
+  carichi automatici; i carichi registrati vengono ignorati (e non se ne possono aggiungere) finché
+  l'opzione è attiva. Se la macchina non è stata riempita come previsto, si disattiva l'opzione e si
+  registra il conteggio reale.
 - **Codici di gioco**: lotti di codici numerici a 6 cifre, casuali, univoci e monouso, con export
   Excel (colonna in formato testo: gli zeri iniziali restano). Esclusi i codici facili da indovinare
   (111111, 123456, 121212…). Annullamento dei lotti diffusi per errore e verifica di un singolo codice.

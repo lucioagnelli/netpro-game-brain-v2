@@ -360,6 +360,7 @@ export function contestReportPdf(db, contestId, now, out) {
   section('Refill della macchina', refill.basis === 'plan' ? 'Previsione calcolata sui momenti vincenti del piano.' : 'Stima: piano non ancora generato.');
   kv([
     ['Regola di refill', rule],
+    ['Registrazione dei carichi', contest.auto_refill ? 'non necessaria: refill secondo il piano' : 'carichi registrati dall’operatore'],
     [multi ? 'Capienza piste dei premi' : 'Capienza macchina', `${num(refill.machine.capacity)} pezzi`],
     [refill.tracked ? 'Scorta attuale' : 'Scorta stimata', `${num(refill.stock)} pezzi`],
     ['Refill previsti', `${num(refill.refill_count)} (${num(refill.refill_pieces)} pezzi)`],

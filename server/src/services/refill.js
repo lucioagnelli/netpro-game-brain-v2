@@ -5,6 +5,7 @@ import { getContest } from './contests.js';
 import { getMachine } from './machine.js';
 import { getPlan } from './plan.js';
 import { getPrizes } from './prizes.js';
+import { autoLoads } from './autoload.js';
 
 export const KINDS = { load: 'Carico iniziale', refill: 'Refill', adjust: 'Rettifica' };
 
@@ -99,8 +100,9 @@ function demandEvents(db, contest, now, prizes) {
  * Previsione per un gruppo di piste (tutta la macchina con il premio unico, oppure le piste di un premio).
  * Restituisce scorta, visite di refill, andamento giornaliero e avvisi.
  */
-function forecastGroup(db, contest, now, { capacity, slots, events, loadsSql, loadsArgs, dispensedSql, dispensedArgs, total, unitLabel }) {
-  const loads = db.prepare(loadsSql).all(...loadsArgs);
+function forecastGroup(db, contest, now, { capacity, slots, events, loadsSql, loadsArgs, dispensedSql, dispensedArgs, total, unitLabel, auto }) {
+  // Refill secondo il piano: i carichi sono quelli automatici del gruppo, non quelli registrati.
+  const loads = auto ?? db.prepare(loadsSql).all(...loadsArgs);
   const loaded = loads.reduce((a, l) => a + l.quantity, 0);
   // Per la scorta contano solo i premi usciti dopo la prima registrazione di carico:
   // chi inizia a registrare a concorso avviato inserisce come primo carico i pezzi presenti in quel momento.
@@ -108,16 +110,16 @@ function forecastGroup(db, contest, now, { capacity, slots, events, loadsSql, lo
   const dispensed = db.prepare(dispensedSql).get(...dispensedArgs, '').n;
   const dispensedSinceLoad = db.prepare(dispensedSql).get(...dispensedArgs, since).n;
 
-  const thresholdPieces =
-    contest.refill_mode === 'empty' ? 0 : contest.refill_unit === 'slot' ? contest.refill_threshold * slots : contest.refill_threshold;
+  const thresholdPieces = contest.refill_mode === 'empty' ? 0 : contest.refill_unit === 'slot' ? contest.refill_threshold * slots : contest.refill_threshold;
   const warnings = [];
   if (capacity <= 0) warnings.push(`${unitLabel}: nessuna pista attiva con capienza.`);
   if (thresholdPieces >= capacity && capacity > 0) {
     warnings.push(`${unitLabel}: la soglia (${thresholdPieces} pezzi) non è inferiore alla capienza (${capacity}), ogni erogazione richiederebbe un refill.`);
   }
 
-  const tracked = loads.length > 0;
   const started = contest.start_date <= dayOf(now);
+  // Prima dell'inizio, con il refill secondo il piano, il carico iniziale è ancora da fare: si mostra come tale.
+  const tracked = loads.length > 0 && !(auto && !started);
   let stock;
   let initialLoad = null;
   let assumedFull = false;
@@ -180,11 +182,14 @@ export function getRefill(db, contestId, now) {
   const machine = getMachine(db);
   const prizeInfo = getPrizes(db, contest.id, now);
   const { basis, events, plan } = demandEvents(db, contest, now, prizeInfo.prizes);
-  const allLoads = db
-    .prepare('SELECT l.*, z.name AS prize FROM stock_loads l LEFT JOIN prizes z ON z.id = l.prize_id WHERE l.contest_id = ? ORDER BY l.at, l.id')
-    .all(contest.id);
+  const auto = contest.auto_refill ? autoLoads(db, contest) : null;
+  const prizeName = new Map(prizeInfo.prizes.map((p) => [p.id, p.name]));
+  const allLoads = auto
+    ? auto.filter((l) => l.at <= now).map((l) => ({ ...l, actor: 'automatico', prize: l.prize_id ? (prizeName.get(l.prize_id) ?? null) : null }))
+    : db.prepare('SELECT l.*, z.name AS prize FROM stock_loads l LEFT JOIN prizes z ON z.id = l.prize_id WHERE l.contest_id = ? ORDER BY l.at, l.id').all(contest.id);
   const common = {
-    settings: { refill_mode: contest.refill_mode, refill_threshold: contest.refill_threshold, refill_unit: contest.refill_unit },
+    settings: { refill_mode: contest.refill_mode, refill_threshold: contest.refill_threshold, refill_unit: contest.refill_unit, auto_refill: !!contest.auto_refill },
+    auto_refill: !!contest.auto_refill,
     prize_mode: contest.prize_mode,
     basis,
     plan_generated: plan.generated,
@@ -202,6 +207,7 @@ export function getRefill(db, contestId, now) {
       dispensedArgs: [contest.id],
       total: contest.total_prizes,
       unitLabel: 'Macchina',
+      auto,
     });
     if (g.assumed_full) g.warnings.push(UNTRACKED('la macchina sia stata riempita'));
     return { ...common, ...g, machine: { capacity: g.capacity, slots: g.slots, name: machine.name }, groups: [] };
@@ -220,6 +226,7 @@ export function getRefill(db, contestId, now) {
       dispensedArgs: [contest.id, p.id],
       total: p.quantity,
       unitLabel: p.name,
+      auto: auto ? auto.filter((l) => l.prize_id === p.id) : undefined,
     }),
   }));
   const sum = (k) => groups.reduce((a, g) => a + (g[k] ?? 0), 0);
@@ -262,7 +269,14 @@ export function getRefill(db, contestId, now) {
       ...prizeInfo.problems,
       ...groups.flatMap((g) => g.warnings),
       ...(groups.some((g) => g.assumed_full)
-        ? [UNTRACKED(`le piste di ${groups.filter((g) => g.assumed_full).map((g) => g.prize.name).join(', ')} siano state riempite`)]
+        ? [
+            UNTRACKED(
+              `le piste di ${groups
+                .filter((g) => g.assumed_full)
+                .map((g) => g.prize.name)
+                .join(', ')} siano state riempite`,
+            ),
+          ]
         : []),
     ],
     groups,
@@ -277,21 +291,54 @@ export function saveRefillSettings(db, contestId, input, actor, now) {
   if (mode === 'threshold') {
     const m = getMachine(db).summary;
     const pieces = unit === 'slot' ? threshold * m.enabled : threshold;
-    if (unit === 'slot' && m.enabled && threshold >= Math.max(...getMachine(db).slots.filter((s) => s.enabled).map((s) => s.capacity))) {
+    if (
+      unit === 'slot' &&
+      m.enabled &&
+      threshold >=
+        Math.max(
+          ...getMachine(db)
+            .slots.filter((s) => s.enabled)
+            .map((s) => s.capacity),
+        )
+    ) {
       throw new AppError('La soglia per pista deve essere inferiore alla capienza delle piste');
     }
     if (pieces >= m.capacity) throw new AppError(`La soglia (${pieces} pezzi) deve essere inferiore alla capienza della macchina (${m.capacity})`);
   }
+  const auto = input.auto_refill === undefined ? (contest.auto_refill ? 1 : 0) : input.auto_refill ? 1 : 0;
   tx(db, () => {
-    db.prepare('UPDATE contests SET refill_mode = ?, refill_threshold = ?, refill_unit = ?, updated_at = ? WHERE id = ?').run(mode, threshold, unit, now, contest.id);
+    db.prepare('UPDATE contests SET refill_mode = ?, refill_threshold = ?, refill_unit = ?, auto_refill = ?, updated_at = ? WHERE id = ?').run(
+      mode,
+      threshold,
+      unit,
+      auto,
+      now,
+      contest.id,
+    );
     const label = mode === 'empty' ? 'a macchina vuota' : `sotto ${threshold} pezzi ${unit === 'slot' ? 'per pista' : 'nella macchina'}`;
     logEvent(db, { type: 'refill.settings', actor, contestId: contest.id, message: `Regola di refill: ${label}` }, now);
+    if (auto !== (contest.auto_refill ? 1 : 0)) {
+      logEvent(
+        db,
+        {
+          type: 'refill.auto',
+          actor,
+          contestId: contest.id,
+          level: 'warn',
+          message: auto
+            ? 'Refill secondo il piano: carico iniziale e refill considerati automaticamente, senza registrazione'
+            : 'Refill secondo il piano disattivato: le scorte si basano di nuovo sui carichi registrati',
+        },
+        now,
+      );
+    }
   });
   return getRefill(db, contest.id, now);
 }
 
 export function addStockLoad(db, contestId, input, actor, now) {
   const contest = getContest(db, contestId, now);
+  if (contest.auto_refill) throw new AppError('Il concorso usa il refill secondo il piano: i carichi non vanno registrati', { code: 'AUTO_REFILL' });
   const kind = KINDS[input.kind] ? input.kind : null;
   if (!kind) throw new AppError('Tipo di carico non valido');
   const quantity = toInt(input.quantity, { min: -99_999, max: 99_999, field: 'Quantità' });
@@ -333,7 +380,11 @@ export function deleteStockLoad(db, contestId, loadId, actor, now) {
     const l = db.prepare('SELECT * FROM stock_loads WHERE id = ? AND contest_id = ?').get(Number(loadId), contest.id);
     if (!l) throw notFound('Carico');
     db.prepare('DELETE FROM stock_loads WHERE id = ?').run(l.id);
-    logEvent(db, { type: 'stock.deleted', actor, contestId: contest.id, level: 'warn', message: `Eliminata registrazione ${KINDS[l.kind].toLowerCase()} del ${l.at} (${l.quantity} pezzi)` }, now);
+    logEvent(
+      db,
+      { type: 'stock.deleted', actor, contestId: contest.id, level: 'warn', message: `Eliminata registrazione ${KINDS[l.kind].toLowerCase()} del ${l.at} (${l.quantity} pezzi)` },
+      now,
+    );
     return getRefill(db, contest.id, now);
   });
 }

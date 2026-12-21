@@ -1,6 +1,23 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { Stack, SimpleGrid, SegmentedControl, NumberInput, Select, Group, Button, Text, Alert, Table, Badge, TextInput, ActionIcon, Anchor, ColorSwatch } from '@mantine/core';
+import {
+  Stack,
+  SimpleGrid,
+  SegmentedControl,
+  NumberInput,
+  Select,
+  Group,
+  Button,
+  Text,
+  Alert,
+  Table,
+  Badge,
+  TextInput,
+  ActionIcon,
+  Anchor,
+  ColorSwatch,
+  Switch,
+} from '@mantine/core';
 import { CompositeChart } from '@mantine/charts';
 import { IconTruckDelivery, IconPackage, IconCalendarEvent, IconAlertTriangle, IconTrash, IconPlus, IconInfoCircle, IconBox } from '@tabler/icons-react';
 import { useApi, useAction } from '../../api.js';
@@ -22,11 +39,24 @@ export default function Refill({ contest }) {
   return (
     <Stack>
       <SimpleGrid cols={{ base: 2, md: 4 }}>
-        <StatCard label={multi ? 'Capienza piste dei premi' : 'Capienza macchina'} value={`${fmtNum(data.machine.capacity)} pz`} hint={`${data.machine.slots} piste attive`} icon={IconBox} />
+        <StatCard
+          label={multi ? 'Capienza piste dei premi' : 'Capienza macchina'}
+          value={`${fmtNum(data.machine.capacity)} pz`}
+          hint={`${data.machine.slots} piste attive`}
+          icon={IconBox}
+        />
         <StatCard
           label={data.tracked ? 'Scorta attuale' : 'Scorta stimata'}
           value={`${fmtNum(data.stock)} pz`}
-          hint={data.tracked ? `${fmtNum(data.loaded)} caricati − ${fmtNum(data.dispensed_since_load)} erogati` : 'nessun carico registrato'}
+          hint={
+            data.auto_refill
+              ? data.tracked
+                ? 'refill secondo il piano (automatico)'
+                : 'carico iniziale da fare prima dell’inizio'
+              : data.tracked
+                ? `${fmtNum(data.loaded)} caricati − ${fmtNum(data.dispensed_since_load)} erogati`
+                : 'nessun carico registrato'
+          }
           icon={IconPackage}
           color={data.stock <= data.threshold_pieces ? 'red' : 'teal'}
         />
@@ -68,12 +98,17 @@ export default function Refill({ contest }) {
         description={
           data.basis === 'plan'
             ? 'Calcolato sui momenti vincenti del piano: ogni momento è un premio erogato.'
-            : 'Stima: il piano non è ancora generato, i premi di ogni giorno sono distribuiti uniformemente nell\'orario di apertura.'
+            : "Stima: il piano non è ancora generato, i premi di ogni giorno sono distribuiti uniformemente nell'orario di apertura."
         }
       >
         <CompositeChart
           h={280}
-          data={data.timeline.map((d) => ({ giorno: `${weekday(d.date)} ${d.date.slice(8, 10)}/${d.date.slice(5, 7)}`, erogati: d.dispensed, refill: d.refilled, scorta: d.stock_end }))}
+          data={data.timeline.map((d) => ({
+            giorno: `${weekday(d.date)} ${d.date.slice(8, 10)}/${d.date.slice(5, 7)}`,
+            erogati: d.dispensed,
+            refill: d.refilled,
+            scorta: d.stock_end,
+          }))}
           dataKey="giorno"
           withLegend
           referenceLines={data.threshold_pieces > 0 ? [{ y: data.threshold_pieces, label: 'Soglia', color: 'red.6' }] : []}
@@ -85,7 +120,10 @@ export default function Refill({ contest }) {
         />
       </Section>
 
-      <Section title="Calendario dei refill" description="Quando la scorta scende alla soglia conviene intervenire; la colonna “Entro” indica l'erogazione che troverebbe la macchina vuota.">
+      <Section
+        title="Calendario dei refill"
+        description="Quando la scorta scende alla soglia conviene intervenire; la colonna “Entro” indica l'erogazione che troverebbe la macchina vuota."
+      >
         <Table.ScrollContainer minWidth={760}>
           <Table striped verticalSpacing={6}>
             <Table.Thead>
@@ -155,7 +193,7 @@ export default function Refill({ contest }) {
         </Text>
       </Section>
 
-      <History contestId={id} loads={data.loads} />
+      <History contestId={id} loads={data.loads} auto={data.auto_refill} />
     </Stack>
   );
 }
@@ -235,7 +273,13 @@ function Settings({ contest, data }) {
   useEffect(() => {
     if (!dirty) setV(data.settings);
   }, [data.settings, dirty]);
-  const save = useAction({ method: 'PUT', path: `/contests/${id}/refill`, invalidate: [['contest', id], ['dashboard']], success: 'Regola di refill salvata', onSuccess: () => setDirty(false) });
+  const save = useAction({
+    method: 'PUT',
+    path: `/contests/${id}/refill`,
+    invalidate: [['contest', id], ['dashboard']],
+    success: 'Regola di refill salvata',
+    onSuccess: () => setDirty(false),
+  });
   const change = (patch) => {
     setDirty(true);
     setV((x) => ({ ...x, ...patch }));
@@ -283,9 +327,16 @@ function Settings({ contest, data }) {
         )}
         {v.refill_mode === 'threshold' && multi && (
           <Text size="sm" c="dimmed">
-            Refill di un premio quando sulle sue piste restano {v.refill_unit === 'slot' ? `${v.refill_threshold || 0} pezzi per pista` : `${v.refill_threshold || 0} pezzi in totale`} o meno.
+            Refill di un premio quando sulle sue piste restano{' '}
+            {v.refill_unit === 'slot' ? `${v.refill_threshold || 0} pezzi per pista` : `${v.refill_threshold || 0} pezzi in totale`} o meno.
           </Text>
         )}
+        <Switch
+          checked={!!v.auto_refill}
+          onChange={(e) => change({ auto_refill: e.currentTarget.checked })}
+          label="Refill secondo il piano, senza registrare i carichi"
+          description="Per tutta la durata del concorso si considerano fatti il carico iniziale e i refill previsti dal calendario: l'operatore segue il calendario e non registra nulla. Scorte delle piste e previsione si basano su questa ipotesi."
+        />
         <Group justify="flex-end">
           {dirty && (
             <Button variant="default" onClick={() => setDirty(false)}>
@@ -332,6 +383,17 @@ function StockForm({ contestId, data }) {
     onSuccess: () => setNote(''),
   });
   if (!g) return null;
+  if (data.auto_refill) {
+    return (
+      <Section title="Carichi" description="Refill secondo il piano: non serve registrare i carichi.">
+        <Alert color="blue" icon={<IconInfoCircle size={16} />}>
+          {data.initial_load
+            ? `Prima dell'inizio carica ${fmtNum(data.initial_load.quantity)} pezzi; poi segui il calendario dei refill qui sotto.`
+            : "L'operatore segue il calendario dei refill qui sotto: carico iniziale e refill vengono considerati fatti nel momento previsto. Se la macchina non è stata riempita come previsto, disattiva il refill secondo il piano e registra il conteggio reale dei pezzi."}
+        </Alert>
+      </Section>
+    );
+  }
   const after = (g.tracked ? g.stock : 0) + (Number(quantity) || 0);
 
   return (
@@ -394,14 +456,17 @@ function StockForm({ contestId, data }) {
   );
 }
 
-function History({ contestId, loads }) {
+function History({ contestId, loads, auto }) {
   const [del, setDel] = useState(null);
   const remove = useAction({ method: 'DELETE', invalidate: [['contest', contestId], ['dashboard']], success: 'Registrazione eliminata' });
   return (
-    <Section title="Storico carichi">
+    <Section
+      title={auto ? 'Carichi considerati (automatici)' : 'Storico carichi'}
+      description={auto ? 'Carico iniziale e refill già avvenuti secondo il piano. I refill futuri sono nel calendario.' : undefined}
+    >
       {loads.length === 0 ? (
         <Text c="dimmed" size="sm">
-          Nessun carico registrato.
+          {auto ? 'Nessun carico: il concorso non è ancora iniziato.' : 'Nessun carico registrato.'}
         </Text>
       ) : (
         <Table verticalSpacing={4} fz="sm">
@@ -428,9 +493,11 @@ function History({ contestId, loads }) {
                 <Table.Td>{l.note}</Table.Td>
                 <Table.Td c="dimmed">{l.actor}</Table.Td>
                 <Table.Td>
-                  <ActionIcon variant="subtle" color="red" onClick={() => setDel(l)} aria-label="Elimina">
-                    <IconTrash size={14} />
-                  </ActionIcon>
+                  {!l.auto && (
+                    <ActionIcon variant="subtle" color="red" onClick={() => setDel(l)} aria-label="Elimina">
+                      <IconTrash size={14} />
+                    </ActionIcon>
+                  )}
                 </Table.Td>
               </Table.Tr>
             ))}

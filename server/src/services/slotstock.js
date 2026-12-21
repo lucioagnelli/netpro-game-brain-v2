@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { notFound } from '../errors.js';
 import { getMachine } from './machine.js';
 import { activeContest } from './contests.js';
+import { autoLoads } from './autoload.js';
 
 /**
  * Premi rimasti in ogni pista per un concorso, ricostruiti dal registro dei carichi e dalle vincite:
@@ -14,7 +15,7 @@ import { activeContest } from './contests.js';
  * È lo stesso calcolo usato per scegliere la pista da cui erogare (pickSlot).
  */
 function computeSlotStock(db, contestId) {
-  const contest = db.prepare('SELECT id, code, name, prize_mode FROM contests WHERE id = ?').get(contestId);
+  const contest = db.prepare('SELECT * FROM contests WHERE id = ?').get(contestId);
   if (!contest) throw notFound('Concorso');
   const machine = getMachine(db);
   const multi = contest.prize_mode === 'multi';
@@ -31,7 +32,19 @@ function computeSlotStock(db, contestId) {
     const prize = multi ? (prizeAt.get(`${s.row_idx}-${s.col_idx}`) ?? null) : null;
     // Pista non usata nel concorso: disattivata, senza capienza o (premi per pista) senza premio.
     const used = !!(s.enabled && s.capacity > 0 && (!multi || prize));
-    return { id: s.id, row_idx: s.row_idx, col_idx: s.col_idx, code: s.code, capacity: s.capacity, enabled: s.enabled, used, stock: null, prize, last_vend_at: s.last_vend_at ?? null, vend_seq: s.vend_seq ?? 0 };
+    return {
+      id: s.id,
+      row_idx: s.row_idx,
+      col_idx: s.col_idx,
+      code: s.code,
+      capacity: s.capacity,
+      enabled: s.enabled,
+      used,
+      stock: null,
+      prize,
+      last_vend_at: s.last_vend_at ?? null,
+      vend_seq: s.vend_seq ?? 0,
+    };
   });
 
   // Gruppi di piste: chiave = id del premio (premi per pista) oppure 'all'.
@@ -46,7 +59,15 @@ function computeSlotStock(db, contestId) {
   const byCode = new Map(slots.filter((s) => s.used).map((s) => [s.code, s]));
 
   // Registro in ordine di tempo: carichi e vincite.
-  const loads = db.prepare('SELECT at, id, kind, quantity, prize_id FROM stock_loads WHERE contest_id = ?').all(contest.id).map((l) => ({ t: l.at, o: 0, id: l.id, load: l }));
+  // Refill secondo il piano: carichi automatici al posto di quelli registrati (un refill dopo una vincita va applicato dopo di essa).
+  const loads = (contest.auto_refill ? autoLoads(db, contest) : db.prepare('SELECT at, id, kind, quantity, prize_id FROM stock_loads WHERE contest_id = ?').all(contest.id)).map(
+    (l) => ({
+      t: l.at,
+      o: l.after_win ? 2 : 0,
+      id: l.id,
+      load: l,
+    }),
+  );
   const wins = db
     .prepare("SELECT played_at, id, slot_code FROM plays WHERE contest_id = ? AND result = 'win' AND delivery IN ('pending', 'delivered') AND slot_code IS NOT NULL")
     .all(contest.id)
@@ -89,6 +110,7 @@ function computeSlotStock(db, contestId) {
   const tracked = used.length > 0 && known.length === used.length;
   return {
     contest: { id: contest.id, code: contest.code, name: contest.name, prize_mode: contest.prize_mode },
+    auto_refill: !!contest.auto_refill,
     rows: machine.rows,
     cols: machine.cols,
     tracked,
@@ -131,7 +153,9 @@ export function pickSlotByStock(db, contestId, prizeId = null, randomInt = crypt
   const multi = st.contest.prize_mode === 'multi' && prizeId != null;
   const outBy = new Map(
     db
-      .prepare("SELECT slot_code, COUNT(*) AS n FROM plays WHERE contest_id = ? AND result = 'win' AND delivery IN ('pending', 'delivered') AND slot_code IS NOT NULL GROUP BY slot_code")
+      .prepare(
+        "SELECT slot_code, COUNT(*) AS n FROM plays WHERE contest_id = ? AND result = 'win' AND delivery IN ('pending', 'delivered') AND slot_code IS NOT NULL GROUP BY slot_code",
+      )
       .all(contestId)
       .map((r) => [r.slot_code, r.n]),
   );
