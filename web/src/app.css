@@ -221,3 +221,13 @@ body {
     opacity: 0.7;
   }
 }
+
+/* Simulatore del concorso: linea del tempo */
+.sim-timeline {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: none;
+  user-select: none;
+  cursor: pointer;
+}

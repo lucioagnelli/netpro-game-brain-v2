@@ -163,11 +163,20 @@ export function pickSlotByStock(db, contestId, prizeId = null, randomInt = crypt
     .filter((s) => s.enabled && s.capacity > 0 && (!multi || s.prize?.id === prizeId))
     .map((s) => ({ s, est: s.stock ?? Math.max(0, s.capacity - (outBy.get(s.code) ?? 0)) }));
   if (all.length === 0) return null;
-  const best = Math.max(...all.map((x) => x.est));
-  let cand = all.filter((x) => x.est === best);
-
   // Ultima pista erogata nella macchina (qualsiasi premio): riferimento per "vicine".
   const last = st._slots.filter((s) => s.vend_seq > 0).sort((a, b) => b.vend_seq - a.vend_seq)[0];
+  const pick = chooseSlot(all, last, randomInt);
+  return { ...pick.s, estimated: pick.est };
+}
+
+/**
+ * Scelta della pista fra le candidate [{ s: { id, row_idx, col_idx, vend_seq }, est }] (est = pezzi
+ * nella pista): solo quelle con più pezzi, poi a caso evitando le vicine all'ultima erogata (last) e
+ * le più recenti. Usata dalla macchina e dal simulatore del concorso.
+ */
+export function chooseSlot(all, last, randomInt = crypto.randomInt) {
+  const best = Math.max(...all.map((x) => x.est));
+  let cand = all.filter((x) => x.est === best);
   const narrow = (keep) => {
     const next = cand.filter(keep);
     if (next.length > 0) cand = next;
@@ -179,6 +188,5 @@ export function pickSlotByStock(db, contestId, prizeId = null, randomInt = crypt
     const exclude = new Set(byRecent.slice(0, recent).map((x) => x.s.id));
     narrow((x) => !exclude.has(x.s.id));
   }
-  const pick = cand[randomInt(cand.length)];
-  return { ...pick.s, estimated: pick.est };
+  return cand[randomInt(cand.length)];
 }

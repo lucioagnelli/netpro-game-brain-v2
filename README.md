@@ -164,6 +164,23 @@ Le vincite seguono sempre il piano (ora, minuto e secondo vincente). Il modo di 
 finché il concorso non ha giocate (dopo, bisogna azzerarlo). In modalità prova il touchscreen chiede
 sempre un codice di servizio, anche nei concorsi senza codici.
 
+## Simulatore del concorso
+
+Scheda **Simulazione** del concorso: ripercorre il concorso dal primo all'ultimo giorno sul piano
+vincite generato, con piste, capienze e regola di refill del concorso, senza toccare nulla (nessuna
+giocata, nessun codice, nessuna erogazione). Le piste vengono scelte come fa la macchina vera.
+
+Ipotesi da indicare (non fanno parte del concorso):
+- **Affluenza**: ogni momento vinto appena scatta, oppure N giocate al giorno a orari casuali
+  (un momento è vinto dalla prima giocata successiva; vale la regola dei momenti non giocati);
+- **Refill dell'operatore**: nel momento previsto, con un ritardo in minuti, oppure una volta al
+  giorno all'apertura;
+- **Nuova estrazione**: ripete la simulazione con un'altra sequenza casuale.
+
+Risultato: premi erogati, refill e pezzi caricati, vincite a macchina vuota, momenti non giocati,
+codici necessari; linea del tempo (solo ore di apertura) con la scorta, i refill e i vuoti, da
+riprodurre con Play o da scorrere; la macchina con le piste in ogni momento; tabella giorno per giorno.
+
 ## Modalità manutenzione
 
 Si attiva dalla pagina **Macchina** (solo un **amministratore**), per un tempo scelto o senza scadenza,

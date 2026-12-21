@@ -31,6 +31,7 @@ const SCREEN_COLOR = {
   offline: '#e03131',
   boot: '#495057',
   maintenance: '#e8590c',
+  simulation: '#7048e8',
 };
 
 /** Testo su più righe (SVG non va a capo da solo). */

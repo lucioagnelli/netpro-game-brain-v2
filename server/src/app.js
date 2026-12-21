@@ -11,6 +11,7 @@ import { contestReportPdf } from './pdf.js';
 import { login, changePassword, requireUser, requireAdmin, deviceKeyOk } from './auth.js';
 import * as users from './services/users.js';
 import * as maintenance from './services/maintenance.js';
+import * as simulator from './services/simulator.js';
 import * as machine from './services/machine.js';
 import * as contests from './services/contests.js';
 import * as plan from './services/plan.js';
@@ -514,6 +515,8 @@ export function createApp({
   });
   api.get('/contests/:id/moments', (req, res) => res.json(plan.listMoments(db, req.params.id, req.query, now())));
   api.get('/contests/:id/check', (req, res) => res.json(plays.checkNow(db, req.params.id, now())));
+  // Simulatore: solo lettura, non tocca giocate, codici, scorte né la macchina.
+  api.post('/contests/:id/simulate', (req, res) => res.json(simulator.simulateContest(db, req.params.id, req.body ?? {}, now())));
   api.get('/contests/:id/plan.xlsx', async (req, res) => {
     const c = contests.getContest(db, req.params.id, now());
     const t = now();
