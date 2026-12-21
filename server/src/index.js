@@ -21,7 +21,7 @@ function appInfo() {
   return { name: 'netpro-game-brain', version, commit: commit?.slice(0, 7) ?? null, started_at: nowLocal() };
 }
 
-const APP = appInfo();
+const APP = { ...appInfo(), port: config.port };
 const db = openDb(config.dbFile);
 const machine = new MachineController({ db, now: nowLocal });
 await machine.start().catch((e) => console.error('Avvio comunicazione macchina:', e.message));

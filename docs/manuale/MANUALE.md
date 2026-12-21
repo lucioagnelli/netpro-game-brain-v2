@@ -624,6 +624,64 @@ di ogni rifiuto è anche nella scheda **Giocate**.
 Gli avvisi li manda il monitoraggio remoto: vedi il suo manuale. Ogni messaggio ha il link
 **Apri nel monitoraggio** con il dettaglio.
 
+# Accesso remoto alla macchina
+
+La macchina è collegata a internet con un router a SIM: per gestirla **senza andare sul posto**
+si usa **Tailscale**, una rete privata (VPN) che collega i tuoi dispositivi al Raspberry. Funziona
+anche con le SIM senza indirizzo pubblico, non richiede di aprire porte sul router e consuma
+pochissimi dati. Il gestionale resta **invisibile da internet**: lo raggiunge solo chi è nella tua
+rete Tailscale.
+
+## Cosa serve
+
+1. Un **account Tailscale** (gratuito per un uso come questo), creato su tailscale.com con un
+   account Google, Microsoft o GitHub. Attiva la **verifica in due passaggi** dell'account.
+2. L'app **Tailscale** sui dispositivi da cui vuoi collegarti: PC Windows, Mac, telefono o tablet.
+   Si accede con lo **stesso account**.
+3. Su ogni Raspberry, Tailscale installato e collegato all'account (vedi sotto).
+
+## Collegarsi a una macchina
+
+1. Sul tuo dispositivo apri l'app Tailscale e verifica che sia **collegata** (Connected).
+2. Apri il gestionale della macchina nel browser:
+   - dal **monitoraggio**, nella pagina della macchina, con il pulsante **Apri gestionale**
+     (compare quando la macchina è collegata a Tailscale);
+   - oppure direttamente con l'indirizzo Tailscale, per esempio `http://100.101.102.103:8080`, o
+     con il nome del dispositivo, per esempio `http://npgb-13147087:8080`.
+3. Accedi con utente e password del gestionale, come sul posto.
+
+Da remoto si può fare tutto: concorsi, giocate, refill, prove, manutenzione, riavvio dalla pagina
+**Sistema**. Il tecnico può collegarsi anche via **SSH** (`ssh netpro@100.101.102.103`).
+
+> **Attenzione:** aprire il touchscreen (`/kiosk`) da remoto non mostra lo schermo della macchina:
+> è un **browser di prova** e le giocate fatte da lì sono **vere**.
+
+## Aggiungere Tailscale a una macchina
+
+Sul Raspberry, da terminale:
+
+```
+cd ~/netpro-game-brain-v2
+deploy/install-tailscale.sh
+```
+
+Lo script installa Tailscale (solo quel pacchetto) e dà al Raspberry il nome `npgb-<matricola>`.
+Mostra un **link**: aprilo nel browser, accedi con l'account Tailscale e **approva** il
+dispositivo. Poi, nella console di Tailscale (**Machines**), apri il menu del dispositivo e scegli
+**Disable key expiry**: altrimenti dopo alcuni mesi la macchina chiede un nuovo accesso.
+
+Per installare più macchine senza aprire il link ogni volta, crea nella console una **chiave di
+accesso** (Settings → Keys) e lancia `TS_AUTHKEY=tskey-… deploy/install-tailscale.sh`.
+
+## Buone regole
+
+- **Un account per persona.** Invita i tecnici nella rete Tailscale con il loro account: quando uno
+  smette di collaborare, lo togli senza toccare gli altri.
+- Se serve, nella console (**Access controls**) limiti chi può raggiungere quali macchine.
+- Per l'SSH usa le **chiavi** invece delle password.
+- Se una macchina viene dismessa o rubata, **rimuovila** dalla console di Tailscale: perde subito
+  l'accesso alla rete.
+
 # Appendice tecnica
 
 *Per il tecnico che installa o aggiorna il Raspberry.* I comandi si danno da un terminale sul
