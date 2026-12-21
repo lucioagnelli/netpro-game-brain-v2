@@ -152,7 +152,8 @@ export class Telemetry extends EventEmitter {
       password: c.password,
       clientId: `npgb-${c.machine_id}-${crypto.randomBytes(3).toString('hex')}`,
       clean: true,
-      keepalive: 60,
+      // 20 s: se la corrente manca, il broker pubblica "offline" (testamento) dopo circa 30 s.
+      keepalive: 20,
       reconnectPeriod: 10_000,
       connectTimeout: 20_000,
       will: { topic: `${this.prefix}/online`, payload: this.signed('online', online(false)), qos: 1, retain: true },
