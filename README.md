@@ -241,3 +241,10 @@ sudo systemctl start npgb
 ```
 
 Il ripristino riporta tutto il database a quel momento: le giocate fatte dopo la copia vanno perse.
+
+## Manuale operativo
+
+Il manuale illustrato è in `docs/manuale/MANUALE.md` (immagini in `docs/manuale/img/`). Il PDF
+`docs/manuale/manuale.pdf` si apre dall'applicazione (menu utente → **Manuale**, indirizzo `/manuale.pdf`).
+Dopo aver modificato il testo o le immagini si rigenera con `npm run manuale` (serve Chromium o Chrome;
+percorso diverso con `CHROME_PATH`).

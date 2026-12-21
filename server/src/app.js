@@ -705,6 +705,14 @@ export function createApp({
   // Copertine del touchscreen: nomi casuali e mai riusati, quindi memorizzabili a lungo dal browser.
   if (mediaDir) app.use('/media', express.static(mediaDir, { index: false, maxAge: '1y', immutable: true, fallthrough: false }));
 
+  // Manuale operativo in PDF (docs/manuale, generato con "npm run manuale").
+  app.get('/manuale.pdf', (req, res) => {
+    const file = path.resolve(import.meta.dirname, '../../docs/manuale/manuale.pdf');
+    if (!fs.existsSync(file)) return res.status(404).type('text').send('Manuale non disponibile: generarlo con "npm run manuale"');
+    res.set('Cache-Control', 'no-cache');
+    res.sendFile(file);
+  });
+
   // ---------- Frontend React (build di produzione) ----------
   if (webDist && fs.existsSync(path.join(webDist, 'index.html'))) {
     app.use(express.static(webDist, { index: false, maxAge: '1y', immutable: true, setHeaders: noCacheHtml }));

@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" font-family="Noto Sans, DejaVu Sans, Arial, sans-serif" font-size="15">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#495057"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="960" height="360" fill="#ffffff"/>
+  <!-- Punto vendita -->
+  <rect x="12" y="12" width="560" height="336" rx="14" fill="#f8f9fa" stroke="#dee2e6"/>
+  <text x="30" y="40" font-weight="700" fill="#495057">Nel centro commerciale</text>
+
+  <rect x="36" y="66" width="150" height="120" rx="10" fill="#e7f5ff" stroke="#4dabf7"/>
+  <text x="111" y="98" text-anchor="middle" font-weight="700">Touchscreen</text>
+  <text x="111" y="120" text-anchor="middle" fill="#495057">gioco per il cliente</text>
+  <text x="111" y="140" text-anchor="middle" fill="#495057">(HDMI + USB)</text>
+
+  <rect x="236" y="66" width="150" height="120" rx="10" fill="#fff4e6" stroke="#ff922b"/>
+  <text x="311" y="98" text-anchor="middle" font-weight="700">Raspberry</text>
+  <text x="311" y="120" text-anchor="middle" fill="#495057">gestionale</text>
+  <text x="311" y="140" text-anchor="middle" fill="#495057">e piano vincite</text>
+
+  <rect x="436" y="66" width="120" height="120" rx="10" fill="#ebfbee" stroke="#51cf66"/>
+  <text x="496" y="98" text-anchor="middle" font-weight="700">Vending</text>
+  <text x="496" y="120" text-anchor="middle" fill="#495057">ULISSE</text>
+  <text x="496" y="140" text-anchor="middle" fill="#495057">(eroga i premi)</text>
+
+  <line x1="190" y1="126" x2="232" y2="126" stroke="#495057" stroke-width="2" marker-start="url(#a)" marker-end="url(#a)"/>
+  <line x1="390" y1="126" x2="432" y2="126" stroke="#495057" stroke-width="2" marker-start="url(#a)" marker-end="url(#a)"/>
+  <text x="411" y="208" text-anchor="middle" fill="#868e96" font-size="13">cavo seriale</text>
+
+  <rect x="236" y="236" width="150" height="88" rx="10" fill="#f3f0ff" stroke="#9775fa"/>
+  <text x="311" y="268" text-anchor="middle" font-weight="700">Tablet / PC</text>
+  <text x="311" y="290" text-anchor="middle" fill="#495057">gestionale dal browser</text>
+  <text x="311" y="308" text-anchor="middle" fill="#868e96" font-size="13">stessa rete Wi-Fi</text>
+  <line x1="311" y1="232" x2="311" y2="190" stroke="#495057" stroke-width="2" marker-end="url(#a)"/>
+
+  <rect x="436" y="236" width="120" height="88" rx="10" fill="#fff" stroke="#adb5bd"/>
+  <text x="496" y="270" text-anchor="middle" font-weight="700">Router SIM</text>
+  <text x="496" y="292" text-anchor="middle" fill="#495057">internet</text>
+  <path d="M390 160 C 420 200, 450 200, 470 232" fill="none" stroke="#495057" stroke-width="2" marker-end="url(#a)"/>
+
+  <!-- Remoto -->
+  <rect x="604" y="12" width="344" height="336" rx="14" fill="#f8f9fa" stroke="#dee2e6"/>
+  <text x="622" y="40" font-weight="700" fill="#495057">In remoto</text>
+  <rect x="630" y="66" width="140" height="88" rx="10" fill="#fff" stroke="#adb5bd"/>
+  <text x="700" y="102" text-anchor="middle" font-weight="700">Broker MQTT</text>
+  <text x="700" y="124" text-anchor="middle" fill="#495057">(HiveMQ Cloud)</text>
+  <rect x="790" y="66" width="140" height="88" rx="10" fill="#e6fcf5" stroke="#20c997"/>
+  <text x="860" y="102" text-anchor="middle" font-weight="700">Monitoraggio</text>
+  <text x="860" y="124" text-anchor="middle" fill="#495057">tutte le macchine</text>
+  <rect x="790" y="236" width="140" height="88" rx="10" fill="#fff" stroke="#adb5bd"/>
+  <text x="860" y="272" text-anchor="middle" font-weight="700">Telefono / PC</text>
+  <text x="860" y="294" text-anchor="middle" fill="#495057">app e Telegram</text>
+  <path d="M560 280 C 600 280, 640 200, 690 158" fill="none" stroke="#495057" stroke-width="2" marker-end="url(#a)"/>
+  <line x1="774" y1="110" x2="786" y2="110" stroke="#495057" stroke-width="2" marker-end="url(#a)"/>
+  <line x1="860" y1="158" x2="860" y2="232" stroke="#495057" stroke-width="2" marker-end="url(#a)"/>
+</svg>

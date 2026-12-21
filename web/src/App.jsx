@@ -3,7 +3,7 @@ import { Routes, Route, Navigate, NavLink as RouterLink, useLocation } from 'rea
 import { useQueryClient } from '@tanstack/react-query';
 import { AppShell, Burger, Group, NavLink, Text, Menu, UnstyledButton, Avatar, Tooltip, Center, Loader, Badge } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
-import { IconGauge, IconTrophy, IconDeviceDesktop, IconLogout, IconKey, IconChevronDown, IconBroadcast, IconServer, IconUsers } from '@tabler/icons-react';
+import { IconGauge, IconTrophy, IconDeviceDesktop, IconLogout, IconKey, IconChevronDown, IconBroadcast, IconServer, IconUsers, IconBook } from '@tabler/icons-react';
 import { api, useApi } from './api.js';
 import { useLive } from './live.js';
 import Login from './pages/Login.jsx';
@@ -111,6 +111,9 @@ function Shell({ user }) {
                 </UnstyledButton>
               </Menu.Target>
               <Menu.Dropdown>
+                <Menu.Item leftSection={<IconBook size={16} />} component="a" href="/manuale.pdf" target="_blank" rel="noopener">
+                  Manuale
+                </Menu.Item>
                 <Menu.Item leftSection={<IconKey size={16} />} onClick={() => setPwd(true)}>
                   Cambia password
                 </Menu.Item>

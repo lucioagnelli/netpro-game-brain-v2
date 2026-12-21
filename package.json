@@ -11,12 +11,15 @@
     "build": "npm -w web run build",
     "start": "npm -w server start",
     "test": "npm -w server test",
-    "user": "node server/scripts/user.js"
+    "user": "node server/scripts/user.js",
+    "manuale": "node docs/manuale/build.mjs"
   },
   "engines": {
     "node": ">=24"
   },
   "devDependencies": {
-    "concurrently": "^10.1.0"
+    "concurrently": "^10.1.0",
+    "marked": "^18.4.2",
+    "puppeteer-core": "^26.3.0"
   }
 }
