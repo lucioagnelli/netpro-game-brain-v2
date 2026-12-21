@@ -216,6 +216,15 @@ body {
 .machine-front .mf-live {
   animation: mf-live 1.4s ease-in-out infinite;
 }
+/* Pista evidenziata (es. ultimo premio erogato): lampeggio ben visibile. */
+.machine-front .mf-blink {
+  animation: mf-blink 1s steps(1, end) infinite;
+}
+@keyframes mf-blink {
+  50% {
+    opacity: 0.08;
+  }
+}
 @keyframes mf-live {
   50% {
     opacity: 0.7;

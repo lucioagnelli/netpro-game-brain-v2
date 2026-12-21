@@ -24,7 +24,12 @@ const addMinutes = (ts, m) => {
 
 /** Stato della modalità prova; attiva finché non scade "until". */
 export function getTestMode(db, now) {
-  const t = db.prepare('SELECT t.*, c.name AS contest_name, c.code AS contest_code FROM test_mode t LEFT JOIN contests c ON c.id = t.contest_id WHERE t.id = 1').get();
+  const t = db
+    .prepare(
+      `SELECT t.*, c.name AS contest_name, c.code AS contest_code, c.use_codes, p.name AS prize_name
+         FROM test_mode t LEFT JOIN contests c ON c.id = t.contest_id LEFT JOIN prizes p ON p.id = t.prize_id WHERE t.id = 1`,
+    )
+    .get();
   const active = !!(t.contest_id && t.until && t.until > now);
   return {
     active,
@@ -34,6 +39,13 @@ export function getTestMode(db, now) {
     started_at: active ? t.started_at : null,
     started_by: active ? t.started_by : null,
     until: active ? t.until : null,
+    // Concorso senza codici: la prova parte con un tocco, con l'esito scelto all'attivazione.
+    use_codes: active ? !!t.use_codes : null,
+    outcome: active && !t.use_codes ? t.outcome : null,
+    outcome_text: active && !t.use_codes ? (OUTCOMES[t.outcome] ?? null) : null,
+    prize_id: active && !t.use_codes ? t.prize_id : null,
+    prize_name: active && !t.use_codes ? t.prize_name : null,
+    uses: active ? t.uses : 0,
   };
 }
 
@@ -41,15 +53,33 @@ export function startTestMode(db, contestId, input, actor, now) {
   const contest = getContest(db, contestId, now);
   const minutes = toInt(input.minutes ?? 30, { min: 5, max: 240, field: 'Durata' });
   const until = addMinutes(now, minutes);
-  db.prepare('UPDATE test_mode SET contest_id = ?, started_at = ?, until = ?, started_by = ? WHERE id = 1').run(contest.id, now, until, actor);
-  logEvent(db, { type: 'test.start', actor, contestId: contest.id, level: 'warn', message: `Modalità prova attivata fino alle ${until.slice(11, 16)}: il touchscreen accetta solo codici di servizio` }, now);
+  let outcome = null;
+  let prizeId = null;
+  if (!contest.use_codes) {
+    outcome = OUTCOMES[input.outcome] ? input.outcome : 'win';
+    if (input.prize_id && contest.prize_mode === 'multi') {
+      prizeId = db.prepare('SELECT id FROM prizes WHERE id = ? AND contest_id = ?').get(Number(input.prize_id), contest.id)?.id ?? null;
+      if (!prizeId) throw new AppError('Premio non valido');
+    }
+  }
+  db.prepare('UPDATE test_mode SET contest_id = ?, started_at = ?, until = ?, started_by = ?, outcome = ?, prize_id = ?, uses = 0 WHERE id = 1').run(
+    contest.id,
+    now,
+    until,
+    actor,
+    outcome,
+    prizeId,
+  );
+  const how = contest.use_codes ? 'il touchscreen accetta solo codici di servizio' : `la giocata parte con un tocco (${OUTCOMES[outcome].toLowerCase()})`;
+  logEvent(db, { type: 'test.start', actor, contestId: contest.id, level: 'warn', message: `Modalità prova attivata fino alle ${until.slice(11, 16)}: ${how}` }, now);
   return getTestMode(db, now);
 }
 
 export function stopTestMode(db, actor, now) {
   const t = getTestMode(db, now);
-  db.prepare('UPDATE test_mode SET contest_id = NULL, started_at = NULL, until = NULL, started_by = NULL WHERE id = 1').run();
-  if (t.active) logEvent(db, { type: 'test.stop', actor, contestId: t.contest_id, message: 'Modalità prova terminata: il touchscreen torna ad accettare i codici dei clienti' }, now);
+  db.prepare('UPDATE test_mode SET contest_id = NULL, started_at = NULL, until = NULL, started_by = NULL, outcome = NULL, prize_id = NULL, uses = 0 WHERE id = 1').run();
+  if (t.active)
+    logEvent(db, { type: 'test.stop', actor, contestId: t.contest_id, message: 'Modalità prova terminata: il touchscreen torna ad accettare i codici dei clienti' }, now);
   return getTestMode(db, now);
 }
 
@@ -62,6 +92,7 @@ export function allCodes(db) {
 
 export function createServiceBatch(db, contestId, input, actor, now, randomInt = crypto.randomInt) {
   const contest = getContest(db, contestId, now);
+  if (!contest.use_codes) throw new AppError('Il concorso non usa i codici: in modalità prova la giocata parte con un tocco, senza codici di servizio', { code: 'NO_CODES' });
   const quantity = toInt(input.quantity ?? 3, { min: 1, max: 50, field: 'Quantità' });
   const outcome = OUTCOMES[input.outcome] ? input.outcome : null;
   if (!outcome) throw new AppError('Esito non valido');
@@ -81,7 +112,11 @@ export function createServiceBatch(db, contestId, input, actor, now, randomInt =
     );
     const ins = db.prepare('INSERT INTO service_codes (batch_id, contest_id, code) VALUES (?, ?, ?)');
     for (const c of codes) ins.run(id, contest.id, c);
-    logEvent(db, { type: 'service.batch', actor, contestId: contest.id, message: `Creato lotto di servizio "${label}": ${quantity} codici, ${OUTCOMES[outcome].toLowerCase()}` }, now);
+    logEvent(
+      db,
+      { type: 'service.batch', actor, contestId: contest.id, message: `Creato lotto di servizio "${label}": ${quantity} codici, ${OUTCOMES[outcome].toLowerCase()}` },
+      now,
+    );
     return { id, label, quantity, codes };
   });
 }
@@ -132,7 +167,7 @@ export function servicePlay(db, { code, source = 'touchscreen' }, now) {
   return tx(db, () => {
     const tm = getTestMode(db, now);
     if (!tm.active) throw new AppError('Modalità prova non attiva', { status: 409, code: 'TEST_OFF' });
-    const contest = db.prepare('SELECT id, prize_mode FROM contests WHERE id = ?').get(tm.contest_id);
+    const contest = db.prepare('SELECT id, prize_mode, use_codes FROM contests WHERE id = ?').get(tm.contest_id);
     const raw = str(code, 32).replace(/\s/g, '');
     const record = (fields) =>
       Number(
@@ -144,6 +179,19 @@ export function servicePlay(db, { code, source = 'touchscreen' }, now) {
       );
     const reject = (reason, batch = null) => ({ playId: record({ result: 'rejected', reason, batch }), result: 'rejected', reason });
 
+    // Concorso senza codici: nessun codice, esito e premio scelti all'attivazione della prova.
+    if (!contest.use_codes) {
+      const tmRow = db.prepare('SELECT outcome, prize_id, uses FROM test_mode WHERE id = 1').get();
+      const win = tmRow.outcome === 'win' || (tmRow.outcome === 'alternate' && tmRow.uses % 2 === 0);
+      let prize = null;
+      if (win && contest.prize_mode === 'multi') {
+        prize = pickTestPrize(db, contest.id, tmRow.prize_id);
+        if (!prize) return reject('NO_PRIZE_SLOTS');
+      }
+      db.prepare('UPDATE test_mode SET uses = uses + 1 WHERE id = 1').run();
+      const playId = record({ code: '', result: win ? 'win' : 'lose', prize: prize?.id ?? null, delivery: win ? 'pending' : null });
+      return { playId, contestId: contest.id, result: win ? 'win' : 'lose', prizeMode: contest.prize_mode, prize };
+    }
     if (!/^\d{6}$/.test(raw)) return reject('CODE_FORMAT');
     const k = db.prepare('SELECT * FROM service_codes WHERE code = ?').get(raw);
     if (!k || k.contest_id !== contest.id) {
@@ -156,13 +204,7 @@ export function servicePlay(db, { code, source = 'touchscreen' }, now) {
     const win = batch.outcome === 'win' || (batch.outcome === 'alternate' && batch.uses % 2 === 0);
     let prize = null;
     if (win && contest.prize_mode === 'multi') {
-      // Premio del lotto, oppure a rotazione: quello provato meno volte tra i premi con piste attive.
-      const sql = `SELECT p.id, p.name FROM prizes p
-          WHERE p.contest_id = :contest ${batch.prize_id ? 'AND p.id = :prize' : ''}
-            AND EXISTS (SELECT 1 FROM prize_slots ps JOIN machine_slots s ON s.row_idx = ps.row_idx AND s.col_idx = ps.col_idx
-                         WHERE ps.prize_id = p.id AND ps.contest_id = p.contest_id AND s.enabled = 1 AND s.capacity > 0)
-          ORDER BY (SELECT COUNT(*) FROM service_plays sp WHERE sp.prize_id = p.id AND sp.result = 'win'), p.sort, p.id LIMIT 1`;
-      prize = db.prepare(sql).get(batch.prize_id ? { contest: contest.id, prize: batch.prize_id } : { contest: contest.id });
+      prize = pickTestPrize(db, contest.id, batch.prize_id);
       if (!prize) return reject('NO_PRIZE_SLOTS', batch.id);
     }
     db.prepare('UPDATE service_codes SET uses = uses + 1, last_used_at = ? WHERE id = ?').run(now, k.id);
@@ -170,6 +212,16 @@ export function servicePlay(db, { code, source = 'touchscreen' }, now) {
     const playId = record({ batch: batch.id, result: win ? 'win' : 'lose', prize: prize?.id ?? null, delivery: win ? 'pending' : null });
     return { playId, contestId: contest.id, result: win ? 'win' : 'lose', prizeMode: contest.prize_mode, prize };
   });
+}
+
+/** Premio da erogare in prova: quello indicato, oppure a rotazione il meno provato tra i premi con piste attive. */
+function pickTestPrize(db, contestId, prizeId) {
+  const sql = `SELECT p.id, p.name FROM prizes p
+      WHERE p.contest_id = :contest ${prizeId ? 'AND p.id = :prize' : ''}
+        AND EXISTS (SELECT 1 FROM prize_slots ps JOIN machine_slots s ON s.row_idx = ps.row_idx AND s.col_idx = ps.col_idx
+                     WHERE ps.prize_id = p.id AND ps.contest_id = p.contest_id AND s.enabled = 1 AND s.capacity > 0)
+      ORDER BY (SELECT COUNT(*) FROM service_plays sp WHERE sp.prize_id = p.id AND sp.result = 'win'), p.sort, p.id LIMIT 1`;
+  return db.prepare(sql).get(prizeId ? { contest: contestId, prize: prizeId } : { contest: contestId }) ?? null;
 }
 
 export function setServiceDelivery(db, playId, { status, slot, note }, now) {
@@ -190,5 +242,5 @@ export function listServicePlays(db, contestId, limit = 300) {
         WHERE sp.contest_id = ? ORDER BY sp.id DESC LIMIT ?`,
     )
     .all(Number(contestId), limit)
-    .map((r) => ({ ...r, reason_text: r.reason ? SERVICE_REASONS[r.reason] ?? r.reason : null }));
+    .map((r) => ({ ...r, reason_text: r.reason ? (SERVICE_REASONS[r.reason] ?? r.reason) : null }));
 }

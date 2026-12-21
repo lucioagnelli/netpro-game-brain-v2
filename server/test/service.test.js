@@ -28,10 +28,21 @@ before(async () => {
   contest = createContest(db, { name: 'Prove', venue: 'Centro', start_date: '2027-01-04', end_date: '2027-01-10', total_prizes: 5 }, 'test', T0);
   generatePlan(db, contest.id, 'test', T0);
   generateBatch(db, contest.id, { quantity: 10 }, 'test', T0);
-  customer = db.prepare('SELECT code FROM codes').all().map((r) => r.code);
+  customer = db
+    .prepare('SELECT code FROM codes')
+    .all()
+    .map((r) => r.code);
   ctl = new MachineController({ db, now: () => clock, factories: { simAdimac: () => simulatedAdimac({ vendMs: 20 }) } });
   await ctl.start();
-  const app = createApp({ db, sessionSecret: 's'.repeat(40), playApiKey: 'k'.repeat(40), now: () => clock, machine: ctl, clockOk: () => true, kioskGuard: createKioskGuard({ maxFails: 50 }) });
+  const app = createApp({
+    db,
+    sessionSecret: 's'.repeat(40),
+    playApiKey: 'k'.repeat(40),
+    now: () => clock,
+    machine: ctl,
+    clockOk: () => true,
+    kioskGuard: createKioskGuard({ maxFails: 50 }),
+  });
   server = app.listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   base = `http://127.0.0.1:${server.address().port}`;
@@ -103,7 +114,10 @@ test('modalità prova: gioco prima della partenza, solo codici di servizio, ness
 
   // Registro delle prove.
   const sv = (await call('GET', `/api/contests/${contest.id}/service`)).body;
-  assert.deepEqual(sv.plays.map((p) => p.result), ['rejected', 'lose', 'win', 'win', 'win', 'rejected']);
+  assert.deepEqual(
+    sv.plays.map((p) => p.result),
+    ['rejected', 'lose', 'win', 'win', 'win', 'rejected'],
+  );
   assert.equal(sv.plays[0].reason, 'CUSTOMER_CODE');
   assert.equal(sv.plays.at(-1).reason, 'TEST_MODE_OFF');
   assert.ok(sv.plays.filter((p) => p.result === 'win').every((p) => p.delivery === 'delivered' && p.slot_code));
@@ -125,9 +139,17 @@ test('modalità prova: gioco prima della partenza, solo codici di servizio, ness
 });
 
 test('i nuovi lotti clienti non riusano i codici di servizio', () => {
-  const svc = new Set(db.prepare('SELECT code FROM service_codes').all().map((r) => r.code));
+  const svc = new Set(
+    db
+      .prepare('SELECT code FROM service_codes')
+      .all()
+      .map((r) => r.code),
+  );
   generateBatch(db, contest.id, { quantity: 500 }, 'test', T0);
-  const clash = db.prepare('SELECT code FROM codes').all().filter((r) => svc.has(r.code));
+  const clash = db
+    .prepare('SELECT code FROM codes')
+    .all()
+    .filter((r) => svc.has(r.code));
   assert.equal(clash.length, 0);
 });
 
@@ -149,3 +171,50 @@ test('riavvio: fuori da systemd rifiutato, sotto systemd esegue il comando giust
   await sleep(10);
   assert.deepEqual(ran, ['sudo -n systemctl restart npgb-kiosk', 'sudo -n systemctl reboot']);
 });
+
+test('modalità prova in un concorso senza codici: giocata con un tocco, esito scelto, niente lotti di servizio', async () => {
+  await call('POST', '/api/auth/login', { username: 'admin', password: 'password123' });
+  clock = T0;
+  const touch = createContest(db, { name: 'Tocco', venue: 'Centro', start_date: '2027-01-12', end_date: '2027-01-15', total_prizes: 5, use_codes: false }, 'test', T0);
+  generatePlan(db, touch.id, 'test', T0);
+  assert.equal(getContestRow(touch.id).use_codes, 0);
+
+  // Niente lotti di servizio per un concorso senza codici.
+  const b = await call('POST', `/api/contests/${touch.id}/service/batches`, { quantity: 2, outcome: 'win' });
+  assert.equal(b.status, 400);
+  assert.equal(b.body.code, 'NO_CODES');
+
+  const tm = (await call('POST', `/api/contests/${touch.id}/test-mode`, { minutes: 30, outcome: 'alternate' })).body;
+  assert.equal(tm.active, true);
+  assert.equal(tm.use_codes, false);
+  assert.equal(tm.outcome, 'alternate');
+  const st = (await call('GET', '/api/kiosk/state')).body;
+  assert.equal(st.ready, true);
+  assert.equal(st.contest.use_codes, false);
+
+  // Con un tocco (nessun codice): alterna vincita e non vincita; la vincita viene erogata.
+  const r1 = (await call('POST', '/api/kiosk/play', {})).body;
+  assert.equal(r1.result, 'win');
+  assert.match(r1.playId, /^T\d+$/);
+  let d;
+  for (let k = 0; k < 50; k++) {
+    d = (await call('GET', `/api/kiosk/plays/${r1.playId}`)).body;
+    if (d.delivery !== 'pending') break;
+    await sleep(20);
+  }
+  assert.equal(d.delivery, 'delivered');
+  assert.equal((await call('POST', '/api/kiosk/play', {})).body.result, 'lose');
+
+  // Nessun effetto sul concorso.
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM plays WHERE contest_id = ?').get(touch.id).n, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM winning_moments WHERE contest_id = ? AND play_id IS NOT NULL').get(touch.id).n, 0);
+  const sv = (await call('GET', `/api/contests/${touch.id}/service`)).body;
+  assert.deepEqual(
+    sv.plays.map((p) => p.result),
+    ['lose', 'win'],
+  );
+  assert.ok(sv.plays.every((p) => p.code === '' && p.batch_id === null));
+  await call('DELETE', '/api/test-mode');
+});
+
+const getContestRow = (id) => db.prepare('SELECT use_codes FROM contests WHERE id = ?').get(id);

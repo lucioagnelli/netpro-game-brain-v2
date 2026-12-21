@@ -63,9 +63,7 @@ export function contestStats(db, contestId, now) {
     return { weekday: w, plays: r?.plays ?? 0, wins: r?.wins ?? 0, avg: n ? Math.round(((r?.plays ?? 0) / n) * 10) / 10 : 0 };
   });
 
-  const rejectedBy = db
-    .prepare("SELECT reason, COUNT(*) AS n FROM plays WHERE contest_id = ? AND result = 'rejected' GROUP BY reason ORDER BY n DESC")
-    .all(id);
+  const rejectedBy = db.prepare("SELECT reason, COUNT(*) AS n FROM plays WHERE contest_id = ? AND result = 'rejected' GROUP BY reason ORDER BY n DESC").all(id);
 
   const today = dayOf(now);
   const todayRow = playsByDay.get(today);
@@ -95,13 +93,17 @@ export function dashboard(db, now) {
   let stats = null;
   let recent = [];
   let refill = null;
+  let lastSlot = null;
   if (contest) {
     stats = contestStats(db, contest.id, now);
     const r = getRefill(db, contest.id, now);
     refill = { stock: r.stock, capacity: r.machine.capacity, tracked: r.tracked, next_visit: r.next_visit, refill_count: r.refill_count, initial_load: r.initial_load };
-    recent = db
-      .prepare('SELECT id, played_at, code, result, reason, delivery, slot_code FROM plays WHERE contest_id = ? ORDER BY id DESC LIMIT 15')
-      .all(contest.id);
+    recent = db.prepare('SELECT id, played_at, code, result, reason, delivery, slot_code FROM plays WHERE contest_id = ? ORDER BY id DESC LIMIT 15').all(contest.id);
+    // Pista dell'ultimo premio erogato dalla macchina (lampeggia nel disegno della dashboard).
+    lastSlot =
+      db
+        .prepare("SELECT slot_code FROM plays WHERE contest_id = ? AND result = 'win' AND slot_code IS NOT NULL ORDER BY COALESCE(delivered_at, played_at) DESC, id DESC LIMIT 1")
+        .get(contest.id)?.slot_code ?? null;
   }
   const todayHours = contest
     ? db
@@ -118,6 +120,7 @@ export function dashboard(db, now) {
     contest,
     stats,
     recent,
+    last_slot: lastSlot,
     refill,
     today: Array.from({ length: 24 }, (_, h) => ({ hour: h, plays: th.get(h)?.plays ?? 0, wins: th.get(h)?.wins ?? 0 })),
     contests: db.prepare('SELECT COUNT(*) AS n FROM contests').get().n,

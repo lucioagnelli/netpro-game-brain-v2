@@ -107,10 +107,10 @@ function Slots({ rows, cols, slots, mode, selected, highlight }) {
               width={size + 18}
               height={size + 18}
               rx={size * 0.16}
-              fill={isHi ? 'rgba(28,126,214,.18)' : 'rgba(250,176,5,.28)'}
-              stroke={isHi ? '#1c7ed6' : '#f59f00'}
-              strokeWidth={8}
-              className={isHi ? 'mf-live' : undefined}
+              fill={isHi ? 'rgba(28,126,214,.45)' : 'rgba(250,176,5,.28)'}
+              stroke={isHi ? '#1864ab' : '#f59f00'}
+              strokeWidth={isHi ? 12 : 8}
+              className={isHi ? 'mf-blink' : undefined}
             />
           )}
           <rect x={x} y={y} width={size} height={size} rx={size * 0.1} fill={fill} stroke={stroke} strokeWidth={3} />

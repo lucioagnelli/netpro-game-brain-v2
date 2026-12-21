@@ -200,8 +200,8 @@ function Kiosk() {
     go('win', { playId: r.playId, prize: r.prize, delivery: 'pending', started });
   };
 
-  // Senza codici si gioca con un tocco; in modalità prova servono sempre i codici di servizio.
-  const touchPlay = state?.contest && state.contest.use_codes === false && !state.test;
+  // Anche in modalità prova la giocata segue il concorso: con un tocco se il concorso non usa codici.
+  const touchPlay = state?.contest && state.contest.use_codes === false;
   const tapCover = () => {
     if (!state?.ready || screenRef.current.name !== 'cover') return;
     if (touchPlay) return runPlay(null);

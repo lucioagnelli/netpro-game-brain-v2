@@ -13,6 +13,8 @@ export default function Dashboard() {
   });
   if (!data) return null;
   const { contest, stats, recent, today, active, refill } = data;
+  // Pista dell'ultimo premio erogato: lampeggia nel disegno della macchina.
+  const lastSlot = data.last_slot ?? null;
 
   if (!contest) {
     return (
@@ -97,7 +99,7 @@ export default function Dashboard() {
       <Grid>
         <Grid.Col span={{ base: 12, md: 5 }}>
           <Section title="Macchina" description="Premi rimasti / posti in ogni pista e pagina attuale del touchscreen.">
-            <MachineFront />
+            <MachineFront highlight={lastSlot} />
           </Section>
         </Grid.Col>
         <Grid.Col span={{ base: 12, md: 7 }}>
@@ -129,12 +131,13 @@ export default function Dashboard() {
                     <Table.Th>Codice</Table.Th>
                     <Table.Th>Esito</Table.Th>
                     <Table.Th>Consegna</Table.Th>
+                    <Table.Th>Pista</Table.Th>
                   </Table.Tr>
                 </Table.Thead>
                 <Table.Tbody>
                   {recent.length === 0 && (
                     <Table.Tr>
-                      <Table.Td colSpan={4}>
+                      <Table.Td colSpan={5}>
                         <Text c="dimmed" size="sm">
                           Nessuna giocata.
                         </Text>
@@ -154,6 +157,7 @@ export default function Dashboard() {
                         )}
                       </Table.Td>
                       <Table.Td style={{ whiteSpace: 'nowrap' }}>{r.delivery ? <MapBadge map={DELIVERY} value={r.delivery} /> : ''}</Table.Td>
+                      <Table.Td className="mono">{r.slot_code ?? ''}</Table.Td>
                     </Table.Tr>
                   ))}
                 </Table.Tbody>

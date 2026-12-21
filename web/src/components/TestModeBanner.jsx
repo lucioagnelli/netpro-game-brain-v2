@@ -12,7 +12,11 @@ export default function TestModeBanner() {
     <Alert color="orange" variant="filled" icon={<IconFlask size={18} />} mb="md">
       <Group justify="space-between" gap="xs">
         <Text size="sm">
-          <b>Modalità prova attiva</b> fino alle {tm.until.slice(11, 16)} su «{tm.contest_name}»: il touchscreen accetta solo codici di servizio.
+          <b>Modalità prova attiva</b> fino alle {tm.until.slice(11, 16)} su «{tm.contest_name}»:{' '}
+          {tm.use_codes === false
+            ? `ogni tocco sul touchscreen è una giocata di prova (${(tm.outcome_text ?? '').toLowerCase()})`
+            : 'il touchscreen accetta solo codici di servizio'}
+          .
         </Text>
         <Group gap="xs">
           <Button size="compact-sm" variant="white" color="orange" component={Link} to={`/concorsi/${tm.contest_id}/prove`}>

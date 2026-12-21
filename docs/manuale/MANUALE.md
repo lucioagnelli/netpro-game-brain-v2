@@ -82,7 +82,9 @@ Dallo stesso menu esci con **Esci**.
   **premi rimasti / posti** (per esempio 9/10) e il colore va **dal verde (piena) al rosso (vuota)**.
   Sotto ogni casella c'è il numero della pista. Nel riquadro del touchscreen c'è la pagina che
   lo schermo sta mostrando in quel momento (Copertina, Inserimento del codice, HAI VINTO…).
-- **Giocate di oggi per ora** e **Ultime giocate**, che si aggiornano da sole.
+  La pista da cui è uscito **l'ultimo premio lampeggia** con un bordo blu.
+- **Giocate di oggi per ora** e **Ultime giocate**, che si aggiornano da sole. Per ogni vincita
+  le ultime giocate indicano anche la **pista** da cui è stato erogato il premio.
 
 # Preparare un concorso
 
@@ -293,9 +295,12 @@ Nella scheda **Touchscreen** prepari quello che vede il cliente.
 ## Prove prima della partenza
 
 Prima dell'inizio (o anche a concorso iniziato) i tecnici provano il gioco e l'erogazione **senza
-toccare il concorso**: nella scheda **Prove**.
+toccare il concorso**: nella scheda **Prove**. La prova segue lo stesso modo di gioco del concorso:
+**con i codici di servizio** se il concorso usa i codici, **con un tocco dello schermo** se non li usa.
 
 ![Prove con i codici di servizio](img/c-prove.jpg)
+
+**Concorso con i codici:**
 
 1. **Crea un lotto di codici di servizio**: nome, quanti codici (pochi bastano), **esito della
    giocata** (*vince sempre*, *non vince mai*, *alterna*) e, con premi diversi per pista, quale premio
@@ -303,6 +308,12 @@ toccare il concorso**: nella scheda **Prove**.
 2. **Attiva la modalità prova** per 15 minuti, 30 minuti, 1 ora o 2 ore. Sul touchscreen compare la
    fascia gialla **MODALITÀ PROVA**. La modalità si chiude da sola alla scadenza.
 3. Gioca dal touchscreen con i codici di servizio.
+
+**Concorso senza codici:** i lotti di servizio non servono e non compaiono.
+
+1. Nella **Modalità prova del touchscreen** scegli l'**esito della giocata** (*vince sempre*,
+   *non vince mai*, *alterna*) e, con premi diversi per pista, quale premio erogare.
+2. **Attiva la modalità prova**: come per i clienti, basta **toccare lo schermo** per giocare.
 
 **Cosa non cambia con le prove:** codici dei clienti, piano vincite, scorte delle piste,
 statistiche, report PDF e dati del monitoraggio. Le prove hanno un loro registro (**Giocate di
@@ -318,7 +329,8 @@ prova**), che indica anche **da quale pista** è uscito il premio.
 - [ ] **Simulazione** fatta: refill sostenibili per l'operatore.
 - [ ] Macchina: comunicazione su **Porta seriale**, stato **Connessa** (vedi *La macchina*).
 - [ ] **Carico iniziale** fatto e registrato (oppure "Refill secondo il piano" attivo).
-- [ ] Copertina caricata e **prova con i codici di servizio** riuscita su tutte le piste.
+- [ ] Copertina caricata e **prova** riuscita su tutte le piste (con i codici di servizio, o con un
+  tocco se il concorso non usa codici).
 - [ ] Modalità prova **chiusa** e premi di prova **rimessi nelle piste**.
 - [ ] Codici esportati e consegnati a chi li distribuisce.
 - [ ] Monitoraggio remoto **Collegato**.
