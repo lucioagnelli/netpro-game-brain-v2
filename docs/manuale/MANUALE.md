@@ -711,7 +711,10 @@ copia del database (`data/npgb.sqlite`).
 progetto. Il ripristino riporta **tutto il database** al momento della copia: le giocate fatte dopo
 vanno perse.
 
-**Rotazione dello schermo e del tocco:** si impostano in `deploy/kiosk.env`.
+**Rotazione dello schermo e del tocco:** si impostano in `deploy/kiosk.env`. `KIOSK_TRANSFORM=90`
+ruota lo schermo in verticale; se l'immagine risulta capovolta usa `270`. `KIOSK_OUTPUT=auto` usa
+la porta HDMI a cui è collegato il monitor. Il tocco segue la rotazione. Dopo la modifica:
+`sudo systemctl restart npgb-kiosk`.
 
 **Tornare al desktop normale del Raspberry:** `~/netpro-game-brain-v2/deploy/restore-desktop.sh`,
 poi riavviare.
