@@ -103,7 +103,7 @@ export class SlotTest {
       } catch (e) {
         res = { code: steps[i], ok: false, acked: null, error: e.message };
       }
-      r.results.push({ code: steps[i], at: this.now(), ok: !!res.ok, acked: res.acked ?? null, ms: res.ms ?? null, error: res.error ?? null });
+      r.results.push({ code: steps[i], at: this.now(), ok: !!res.ok, acked: res.acked ?? null, ms: res.ms ?? null, error: res.error ?? null, simulated: !!res.simulated });
       r.done = i + 1;
       r.current = null;
       this.onChange();

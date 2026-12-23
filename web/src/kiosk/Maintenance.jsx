@@ -56,6 +56,14 @@ export default function Maintenance({ call, info, onTab, onExit }) {
           Esci
         </button>
       </div>
+      {data?.status?.driver === 'simulator' && (
+        <div className="km-sim">
+          MACCHINA SIMULATA: le erogazioni non muovono la macchina. Per erogare davvero, nel gestionale: Macchina → Comunicazione → modalità «Porta seriale».
+        </div>
+      )}
+      {data?.status?.driver === 'none' && (
+        <div className="km-sim">COMUNICAZIONE DISATTIVATA: nessun comando arriva alla macchina. Attivala dal gestionale (Macchina → Comunicazione).</div>
+      )}
       <div className="km-tabs">
         {TABS.map((t) => (
           <button key={t.key} type="button" className={`km-tab ${tab === t.key ? 'km-tab-on' : ''}`} onPointerDown={tap(() => setTab(t.key))}>
@@ -277,6 +285,7 @@ function TestTab({ call, data, reload }) {
                   <div key={i} className={r.ok && r.acked !== false ? 'km-ok' : 'km-ko'}>
                     {r.ok && r.acked !== false ? '✓' : '✗'} Pista {r.code} · {r.at.slice(11, 19)}
                     {r.acked === false ? ' · conferma non ricevuta' : ''}
+                    {r.simulated ? ' · simulata' : ''}
                     {r.error ? ` · ${r.error}` : ''}
                   </div>
                 ))}
@@ -431,14 +440,16 @@ function ManualTab({ call, data }) {
     try {
       const r = await call('/api/kiosk/maintenance/vend', { code: slot.code });
       setLast({
-        ok: r.ok && r.acked !== false,
-        text: r.ok
-          ? r.acked
-            ? `Pista ${slot.code} erogata: conferma ricevuta dalla macchina`
-            : r.acked === false
-              ? `Pista ${slot.code}: comando inviato, conferma non ricevuta`
-              : `Pista ${slot.code}: comando inviato`
-          : `Pista ${slot.code}: erogazione non riuscita${r.error ? ` (${r.error})` : ''}`,
+        ok: r.ok && r.acked !== false && !r.simulated,
+        text: r.simulated
+          ? `Pista ${slot.code}: erogazione SIMULATA, la macchina non si è mossa`
+          : r.ok
+            ? r.acked
+              ? `Pista ${slot.code} erogata: conferma ricevuta dalla macchina`
+              : r.acked === false
+                ? `Pista ${slot.code}: comando inviato, conferma non ricevuta`
+                : `Pista ${slot.code}: comando inviato`
+            : `Pista ${slot.code}: erogazione non riuscita${r.error ? ` (${r.error})` : ''}`,
       });
     } catch (e) {
       setLast({ ok: false, text: e.message });

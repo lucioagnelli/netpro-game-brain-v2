@@ -132,8 +132,10 @@ function StatusPanel({ status, machine, onReconnect }) {
     path: '/machine/test/vend',
     onSuccess: (r) =>
       notifications.show({
-        color: r.ok ? (r.acked === false ? 'yellow' : 'teal') : 'red',
-        message: `Pista ${r.code}: ${r.acked === true ? `conferma ricevuta in ${r.ms} ms` : r.acked === false ? 'comando inviato, nessuna conferma' : 'comando inviato'}`,
+        color: r.simulated ? 'violet' : r.ok ? (r.acked === false ? 'yellow' : 'teal') : 'red',
+        message: r.simulated
+          ? `Pista ${r.code}: erogazione SIMULATA, la macchina non si muove. Per erogare davvero imposta la modalità "Porta seriale".`
+          : `Pista ${r.code}: ${r.acked === true ? `conferma ricevuta in ${r.ms} ms` : r.acked === false ? 'comando inviato, nessuna conferma' : 'comando inviato'}`,
       }),
   });
   const off = status.driver === 'none';

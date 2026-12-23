@@ -884,3 +884,14 @@ body.k-local * {
   font-size: 28px;
   color: #495057;
 }
+
+/* Manutenzione con la macchina simulata o la comunicazione spenta: le erogazioni non sono reali. */
+.km-sim {
+  background: #7048e8;
+  color: #fff;
+  font-weight: 700;
+  font-size: 24px;
+  line-height: 1.25;
+  padding: 14px 24px;
+  text-align: center;
+}

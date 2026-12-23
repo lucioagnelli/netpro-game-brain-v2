@@ -213,7 +213,8 @@ export class MachineController extends EventEmitter {
       }
     }
     const ok = mode !== 'required' || acked === true;
-    this.lastVend = { at: this.now(), code, ok, acked, ms: Date.now() - started };
+    // simulated: con il simulatore nessun comando arriva alla macchina vera.
+    this.lastVend = { at: this.now(), code, ok, acked, ms: Date.now() - started, simulated: this.config?.driver === 'simulator' };
     return this.lastVend;
   }
 
@@ -221,7 +222,9 @@ export class MachineController extends EventEmitter {
   testVend(code, actor, { quiet = false } = {}) {
     return this.enqueue(async () => {
       const r = await this.runVend(code);
-      if (!quiet) logEvent(this.db, { type: 'machine.test_vend', actor, level: 'warn', message: `Erogazione di prova pista ${code}: ${r.ok ? 'inviata' : 'non confermata'}${r.acked ? ' (conferma ricevuta)' : ''}` }, this.now());
+      if (!quiet) logEvent(this.db, { type: 'machine.test_vend', actor, level: 'warn', message: r.simulated
+              ? `Erogazione di prova pista ${code} SIMULATA: nessun comando inviato alla macchina (comunicazione impostata su Simulatore)`
+              : `Erogazione di prova pista ${code}: ${r.ok ? 'inviata' : 'non confermata'}${r.acked ? ' (conferma ricevuta)' : ''}` }, this.now());
       return r;
     });
   }
