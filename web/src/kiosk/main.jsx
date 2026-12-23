@@ -15,6 +15,7 @@ const WIN_DONE_MS = 9000; // dopo l'erogazione
 const ERROR_MS = 60_000;
 const VIDEO_MAX_MS = 65_000; // un video di esito non può tenere occupato lo schermo oltre questo tempo
 const AFTER_VIDEO_MS = 2500; // dopo la fine del video di vincita (premio già erogato)
+const VIDEO_START_MS = 1500; // se il video di esito non parte entro questo tempo si usa la schermata generata
 const POLL_MS = 5000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -98,6 +99,33 @@ function Kiosk() {
 
   // ---------- Pagina attuale verso il server (per gestionale e monitoraggio), mai il codice digitato ----------
   const videoOf = (name) => (name === 'win' ? state?.contest?.win : name === 'lose' ? state?.contest?.lose : null);
+  // Lettori dei video di esito: sempre montati e già caricati, riusati a ogni giocata.
+  const winVideo = useRef(null);
+  const loseVideo = useRef(null);
+  /** Avvia il video di esito (ancora nascosto): true appena sta davvero riproducendo, false se non parte in tempo. */
+  const startVideo = (kind) =>
+    new Promise((resolve) => {
+      const v = (kind === 'win' ? winVideo : loseVideo).current;
+      if (!v || !videoOf(kind)) return resolve(false);
+      let done = false;
+      const finish = (ok) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        v.removeEventListener('playing', onPlaying);
+        if (!ok) v.pause();
+        resolve(ok);
+      };
+      const onPlaying = () => finish(true);
+      const timer = setTimeout(() => finish(false), VIDEO_START_MS);
+      v.addEventListener('playing', onPlaying);
+      try {
+        v.currentTime = 0;
+      } catch {
+        /* video non ancora caricato */
+      }
+      v.play().catch(() => finish(false));
+    });
   useEffect(() => {
     const detail = screen.name === 'offline' ? screen.message : screen.name === 'error' ? screen.kind : screen.name === 'maintenance' ? screen.tab : undefined;
     const body = { name: screen.name, delivery: screen.delivery, detail, video: !!videoOf(screen.name) && !screen.videoFailed };
@@ -196,8 +224,11 @@ function Kiosk() {
     }
     if (err) return go('error', { kind: 'generic' });
     if (r.result === 'invalid') return r.locked ? go('locked', { seconds: r.locked }) : go('invalid', { entered });
-    if (r.result === 'lose') return go('lose');
-    go('win', { playId: r.playId, prize: r.prize, delivery: 'pending', started });
+    // Il video parte mentre è ancora visibile l'attesa: l'esito compare solo quando il video è già in riproduzione.
+    const kind = r.result === 'lose' ? 'lose' : 'win';
+    const videoOk = videoOf(kind) ? await startVideo(kind) : false;
+    if (kind === 'lose') return go('lose', { videoFailed: !videoOk });
+    go('win', { playId: r.playId, prize: r.prize, delivery: 'pending', started, videoFailed: !videoOk });
   };
 
   // Anche in modalità prova la giocata segue il concorso: con un tocco se il concorso non usa codici.
@@ -221,24 +252,29 @@ function Kiosk() {
         {screen.name === 'checking' && <Checking />}
         {screen.name === 'invalid' && <Invalid entered={screen.entered} onRetry={() => go('entry')} />}
         {screen.name === 'locked' && <Locked seconds={screen.seconds} at={screen.at} pause={screen.pause} />}
-        {screen.name === 'lose' &&
-          (contest?.lose && !screen.videoFailed ? (
-            <ResultVideo url={contest.lose.url} onEnded={() => setScreen((s) => ({ ...s, videoEnded: true }))} onError={() => setScreen((s) => ({ ...s, videoFailed: true }))} />
-          ) : (
-            <Lose onTap={toCover} />
-          ))}
-        {screen.name === 'win' &&
-          (contest?.win && !screen.videoFailed ? (
-            <ResultVideo url={contest.win.url} onEnded={() => setScreen((s) => ({ ...s, videoEnded: true }))} onError={() => setScreen((s) => ({ ...s, videoFailed: true }))}>
-              <div className="k-video-band">
-                {contest?.prize_mode === 'multi' && screen.prize && <div className="k-video-prize">Hai vinto «{screen.prize}»</div>}
-                <div className="k-video-status">{screen.delivery === 'delivered' ? 'Ritira il tuo premio ↓' : 'Il premio sta per essere erogato…'}</div>
-              </div>
-            </ResultVideo>
-          ) : (
-            <Win multi={contest?.prize_mode === 'multi'} prize={screen.prize} delivered={screen.delivery === 'delivered'} />
-          ))}
-        <Preload urls={[contest?.win?.url, contest?.lose?.url]} />
+        <OutcomeVideo
+          vref={loseVideo}
+          url={contest?.lose?.url}
+          show={screen.name === 'lose' && !screen.videoFailed}
+          onEnded={() => setScreen((s) => (s.name === 'lose' ? { ...s, videoEnded: true } : s))}
+        />
+        <OutcomeVideo
+          vref={winVideo}
+          url={contest?.win?.url}
+          show={screen.name === 'win' && !screen.videoFailed}
+          onEnded={() => setScreen((s) => (s.name === 'win' ? { ...s, videoEnded: true } : s))}
+        >
+          {screen.name === 'win' && (
+            <div className="k-video-band">
+              {contest?.prize_mode === 'multi' && screen.prize && <div className="k-video-prize">Hai vinto «{screen.prize}»</div>}
+              <div className="k-video-status">{screen.delivery === 'delivered' ? 'Ritira il tuo premio ↓' : 'Il premio sta per essere erogato…'}</div>
+            </div>
+          )}
+        </OutcomeVideo>
+        {screen.name === 'lose' && (screen.videoFailed || !contest?.lose) && <Lose onTap={toCover} />}
+        {screen.name === 'win' && (screen.videoFailed || !contest?.win) && (
+          <Win multi={contest?.prize_mode === 'multi'} prize={screen.prize} delivered={screen.delivery === 'delivered'} />
+        )}
         {screen.name === 'error' && <ErrorScreen kind={screen.kind} playId={screen.playId} />}
         {screen.name === 'maintenance' && state?.maintenance && <Maintenance call={call} info={state.maintenance} onTab={onMaintenanceTab} onExit={exitMaintenance} />}
         {state?.test && screen.name !== 'maintenance' && (
@@ -443,22 +479,26 @@ function Locked({ seconds, at, pause }) {
 }
 
 /** Video di esito caricato dal gestionale (con audio: il giocatore ha appena toccato lo schermo). */
-function ResultVideo({ url, onEnded, onError, children }) {
+/**
+ * Lettore di un video di esito: resta montato e caricato (nessun nuovo caricamento a ogni giocata) ed è
+ * visibile solo durante la sua schermata. Quando la schermata finisce torna all'inizio, in pausa.
+ */
+function OutcomeVideo({ vref, url, show, onEnded, children }) {
+  useEffect(() => {
+    const v = vref.current;
+    if (!v || show) return;
+    v.pause();
+    try {
+      v.currentTime = 0;
+    } catch {
+      /* video non ancora caricato */
+    }
+  }, [show, vref, url]);
+  if (!url) return null;
   return (
-    <div className="k-screen k-result-video">
-      <video className="k-media" src={url} autoPlay playsInline preload="auto" onEnded={onEnded} onError={onError} />
-      {children}
-    </div>
-  );
-}
-
-/** Tiene in cache i video di esito, così partono subito dopo l'attesa. */
-function Preload({ urls }) {
-  return (
-    <div style={{ display: 'none' }} aria-hidden>
-      {urls.filter(Boolean).map((u) => (
-        <video key={u} src={u} preload="auto" muted />
-      ))}
+    <div className={`k-screen k-result-video${show ? '' : ' k-hidden'}`} aria-hidden={!show}>
+      <video ref={vref} className="k-media" src={url} preload="auto" playsInline onEnded={onEnded} />
+      {show && children}
     </div>
   );
 }
